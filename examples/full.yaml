@@ -1,0 +1,37 @@
+# Every option, with example values. All of them are optional: leave out the
+# sensors to use the ones found automatically.
+type: custom:body-figure-card
+title: Body composition
+icon: mdi:human
+decimals: 1
+
+# Weight and its change
+weight_entity: sensor.alex_weight
+change_days: 7
+# change_entity: sensor.alex_weight_change   # only to use your own sensor instead of the statistics
+show_change: true
+
+# Body composition, from the bottom of the silhouette to the top
+muscle_entity: sensor.alex_muscle_mass
+muscle_name: Muscle
+muscle_color: "#26a69a"
+fat_entity: sensor.alex_body_fat
+fat_name: Fat
+fat_color: "#ff8a65"
+bone_entity: sensor.alex_bone_mass
+bone_name: Bone
+bone_color: "#90a4ae"
+other_name: Other
+other_color: "#607d8b"
+
+# Details below the figure
+show_details: true
+water_entity: sensor.alex_water
+metabolic_age_entity: sensor.alex_metabolic_age
+show_bmi: true
+bmi_entity: sensor.alex_bmi
+last_entity: sensor.alex_last_measurement_time
+
+# Silhouette: an image traced in the browser, or an MDI icon
+# figure_image: /local/my-silhouette.png
+# figure_icon: mdi:human-handsup

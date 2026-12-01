@@ -1,0 +1,6 @@
+{
+  "name": "Body Figure Card",
+  "filename": "body-figure-card.js",
+  "render_readme": true,
+  "homeassistant": "2024.8.0"
+}

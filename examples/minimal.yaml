@@ -1,0 +1,3 @@
+# Everything is found automatically: the weight sensor of the scale and the
+# body composition sensors of the same device.
+type: custom:body-figure-card
