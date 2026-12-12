@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-12
+
+### Changed
+
+- No changes to the card. This release is published after the repository checks passed, as required to
+  list the card in the HACS default store.
+
 ## [1.0.0] - 2026-11-29
 
 First public release.
@@ -35,5 +42,6 @@ First public release.
   names are still read and the editor renames them. `unit` and `seg*_is_percent` are no longer needed: units
   come from the sensors.
 
-[Unreleased]: https://github.com/artech-lab/body-figure-card/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/artech-lab/body-figure-card/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/artech-lab/body-figure-card/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/artech-lab/body-figure-card/releases/tag/v1.0.0

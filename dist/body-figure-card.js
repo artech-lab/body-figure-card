@@ -27,7 +27,7 @@
  * The source is plain ASCII: non-ASCII characters are written as \u escapes.
  */
 
-const BFC_VERSION = "1.0.0";
+const BFC_VERSION = "1.0.1";
 const BFC_TAG = "body-figure-card";
 const BFC_EDITOR_TAG = BFC_TAG + "-editor";
 const BFC_REPO_URL = "https://github.com/artech-lab/body-figure-card";
