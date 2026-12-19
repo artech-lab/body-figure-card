@@ -5,6 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
+import { checkEncoding } from "./check-encoding.mjs";
 
 process.env.TZ = "UTC";
 
@@ -21,10 +22,12 @@ const ctx = {
 };
 vm.createContext(ctx);
 vm.runInContext(
-  src + "\n;globalThis.__api = { BFC_VERSION, BFC_I18N, BFC_DEFAULTS, BFC_PARTS, BFC_COMPANIONS, BFC_LEGACY, BFC_FIGURE," +
-  " BFC_GEO, BFC_BMI_ZONES, bfcLang, bfcLocale, bfcT, bfcEsc, bfcNumber, bfcFormat, bfcSigned, bfcRelative," +
-  " bfcMassFactor, bfcWeightUnit, bfcConvert, bfcPartMass, bfcWaterPercent, bfcBmiZone, bfcDiscover, bfcRename, bfcResolve," +
-  " bfcPastValue, bfcChangeRequest, bfcModel, bfcFit, bfcLayout, bfcFigureSvg, bfcFigureLabel, bfcTraceGrid," +
+  src + "\n;globalThis.__api = { BFC_VERSION, BFC_I18N, BFC_DEFAULTS, BFC_PARTS, BFC_COMPANIONS, BFC_FOUND, BFC_LEGACY, BFC_FIGURE," +
+  " BFC_BMI_ZONES, BFC_BMI_BOUNDS, bfcLang, bfcLanguage, bfcLocale, bfcT, bfcEsc, bfcNumber, bfcFormat, bfcCompact, bfcSigned," +
+  " bfcZoneOffset, bfcYmd, bfcMidnight, bfcDate, bfcWhen, bfcScoreColor, bfcKcalFactor," +
+  " bfcMassFactor, bfcWeightUnit, bfcConvert, bfcPartMass, bfcWaterPercent, bfcBmiZone, bfcDiscover, bfcPersonName, bfcRename, bfcResolve," +
+  " bfcPastValue, bfcChangeRequest, bfcEnergyRequest, bfcEnergyDays, bfcEnergyAverage, bfcEnergyScale, bfcEnergyLevel," +
+  " bfcModel, bfcFigureBox, bfcFigureSvg, bfcFigureLabel, bfcRingSvg, bfcShorten, bfcLabelStep, bfcEnergySvg, bfcHeight, bfcTraceGrid," +
   " bfcGridFromPixels, bfcSimplify, bfcEditorSchema, bfcCleanConfig };",
   ctx
 );
@@ -43,11 +46,23 @@ function instance(lang) {
     const attributes = { friendly_name: opts.name || id };
     if (unit) attributes.unit_of_measurement = unit;
     if (opts.dc) attributes.device_class = opts.dc;
-    states[id] = { state: String(state), attributes };
+    if (opts.sc) attributes.state_class = opts.sc;
+    states[id] = { state: String(state), attributes, last_updated: new Date(opts.updated || NOW - H).toISOString() };
     entities[id] = { entity_id: id, device_id: opts.device || null, platform: opts.platform || "x",
       translation_key: opts.key || null, hidden: !!opts.hidden, entity_category: opts.category || null };
   };
   const bm = { device: "person", platform: "bodymiscale" };
+  /* the Bodymiscale person itself */
+  states["bodymiscale.sam"] = { state: "ok", attributes: { friendly_name: "Sam" } };
+  entities["bodymiscale.sam"] = { entity_id: "bodymiscale.sam", device_id: null, platform: "bodymiscale" };
+  add("sensor.sam_body_score", "71", null, Object.assign({ key: "body_score" }, bm));
+  /* a phone with Health Connect: total, active and basal calories, a weight in grams */
+  const hc = { device: "phone", platform: "health_connect", sc: "total_increasing" };
+  add("sensor.phone_total_calories_burned", "152340", "kcal", Object.assign({ updated: NOW - 5 * 60000 }, hc));
+  add("sensor.phone_active_calories_burned", "61200", "kcal", Object.assign({ updated: NOW - 60000 }, hc));
+  add("sensor.phone_basal_metabolic_rate", "unknown", "kcal", { device: "phone", platform: "health_connect" });
+  add("sensor.phone_daily_calories", "1900", "kcal", { device: "phone", platform: "health_connect", sc: "measurement", name: "Total calories today" });
+  add("sensor.watch_total_calories_burned", "98000", "kcal", { device: "watch", platform: "watch", sc: "total_increasing", updated: NOW - DAY });
   add("sensor.sam_weight", "80", "kg", Object.assign({ key: "weight", dc: "weight", name: "Sam Weight" }, bm));
   add("sensor.sam_muscle_mass", "56", "kg", Object.assign({ key: "muscle_mass", dc: "weight" }, bm));
   add("sensor.sam_skeletal_muscle_mass", "33", "kg", Object.assign({ key: "skeletal_muscle_mass", dc: "weight" }, bm));
@@ -65,7 +80,7 @@ function instance(lang) {
     Object.assign({ key: "last_measurement_time", dc: "timestamp" }, bm));
   add("sensor.scale_mass", "80", "kg", { device: "scale", platform: "xiaomi_ble", dc: "weight", name: "Scale Mass" });
   add("sensor.scale_impedance", "500", "ohm", { device: "scale", platform: "xiaomi_ble" });
-  add("sensor.phone_weight", "79", "kg", { device: "phone", platform: "mobile_app", dc: "weight" });
+  add("sensor.phone_weight", "79000", "g", { device: "phone", platform: "health_connect", dc: "weight" });
   add("sensor.sam_weight_change_7_days", "0.4", "kg", { device: "person", platform: "statistics", name: "Sam Weight change 7 days" });
   add("sensor.withings_weight", "70", "kg", { device: "w", platform: "withings", key: "weight" });
   add("sensor.withings_fat_ratio", "20", "%", { device: "w", platform: "withings", key: "fat_ratio" });
@@ -84,8 +99,26 @@ test("the card registers itself in the card picker", () => {
   assert.equal(ctx.window.customCards[0].preview, true);
 });
 
-test("source file is plain ASCII", () => {
-  assert.ok(/^[\x00-\x7F]*$/.test(src));
+test("source file is clean UTF-8 (no BOM, LF, no invisible characters)", () => {
+  const file = new URL("../dist/body-figure-card.js", import.meta.url);
+  assert.deepEqual(checkEncoding(readFileSync(file)), []);
+});
+
+test("the encoding check rejects invisible, bidirectional and malformed text", () => {
+  assert.deepEqual(checkEncoding('const s = "Età metabolica · 1.878 kcal — −0,6 kg";\n'), []);
+  const cases = [
+    ["bidi override", 'const s = "a\u202Eb";\n', "1:13 U+202E"],
+    ["zero-width space", 'x\n"a\u200Bb"\n', "2:3 U+200B"],
+    ["byte order mark", '\uFEFFconst s = 1;\n', "1:1 U+FEFF"],
+    ["no-break space", 'const\u00A0s = 1;\n', "1:6 U+00A0"],
+    ["CRLF", "const s = 1;\r\nconst t = 2;\n", "1:13 U+000D"],
+    ["control character", 'const s = "\u0007";\n', "1:12 U+0007"]
+  ];
+  for (const [name, text, where] of cases) {
+    const problems = checkEncoding(text);
+    assert.ok(problems.some((p) => p.startsWith(where)), name + ": " + JSON.stringify(problems));
+  }
+  assert.match(checkEncoding(Buffer.from([0x61, 0xc3, 0x28, 0x0a]))[0], /invalid UTF-8/);
 });
 
 test("version matches package.json", () => {
@@ -118,10 +151,22 @@ test("every editor field, part and BMI category has a label", () => {
   }
 });
 
-test("language follows the profile, unknown languages fall back to English", () => {
+test("language follows the profile, regional variants use the base language, others fall back to English", () => {
   assert.equal(api.bfcLang({ locale: { language: "it-IT" } }), "it");
+  assert.equal(api.bfcLang({ language: "it_CH" }), "it");
   assert.equal(api.bfcLang({ language: "it" }), "it");
+  assert.equal(api.bfcLang({ locale: { language: "de-AT" } }), "en", "no German dictionary yet");
+  assert.equal(api.bfcLang({ locale: { language: "fr" } }), "en");
   assert.equal(api.bfcLang({ locale: { language: "xx" } }), "en");
+  assert.equal(api.bfcLanguage({ language: "it_CH" }), "it-CH");
+  api.BFC_I18N.de = { weight: "Gewicht" };
+  try {
+    assert.equal(api.bfcLang({ locale: { language: "de-AT" } }), "de", "a regional variant finds its language");
+    assert.equal(api.bfcT("de", "weight"), "Gewicht");
+    assert.equal(api.bfcT("de", "muscle"), "Muscle", "a missing key falls back to English");
+  } finally {
+    delete api.BFC_I18N.de;
+  }
   assert.equal(api.bfcLocale({ locale: { language: "it", number_format: "comma_decimal" } }), "en-US");
   assert.equal(api.bfcLocale({ locale: { language: "en", number_format: "decimal_comma" } }), "de");
 });
@@ -135,13 +180,37 @@ test("numbers follow the locale; changes carry a sign and a true minus", () => {
   assert.equal(api.bfcSigned(en, 0.94, 1), "+0.9");
   assert.equal(api.bfcSigned(en, -0.6, 1), "−0.6");
   assert.equal(api.bfcSigned(en, -0.04, 1), "0.0");
+  assert.equal(api.bfcCompact(en, 2884), "2.9K");
+  assert.equal(api.bfcCompact(it, 3684), "3,7K");
+  assert.equal(api.bfcCompact({ locale: { language: "fr", number_format: "language" } }, 2884), "2,9\u00a0k");
+  assert.equal(api.bfcCompact({ locale: { language: "it", number_format: "comma_decimal" } }, 2884), "2.9K");
 });
 
-test("relative time of the last measurement", () => {
-  assert.equal(api.bfcRelative("en", NOW - 30000, NOW), "just now");
-  assert.equal(api.bfcRelative("en", NOW - 25 * 60000, NOW), "25 min ago");
-  assert.equal(api.bfcRelative("it", NOW - 3 * H, NOW), "3 h fa");
-  assert.equal(api.bfcRelative("it", NOW - 2 * DAY, NOW), "2 g fa");
+test("translation with placeholders and fallback", () => {
+  assert.equal(api.bfcT("it", "energy_tip", { date: "mar 15", kcal: "3.684" }), "mar 15 · 3.684 kcal");
+  assert.equal(api.bfcT("xx", "bmi"), "BMI");
+  assert.equal(api.bfcT("it", "no_such_key"), "no_such_key");
+});
+
+const ZONE = "America/New_York";
+test("days and midnights in the time zone of the server, across a change of the clock", () => {
+  assert.deepEqual(plain(api.bfcYmd(NOW, ZONE)), [2026, 2, 10]);
+  assert.equal(api.bfcMidnight(2026, 2, 10, ZONE), Date.UTC(2026, 2, 10, 4), "summer time (UTC-4)");
+  assert.equal(api.bfcMidnight(2026, 2, 4, ZONE), Date.UTC(2026, 2, 4, 5), "winter time (UTC-5)");
+  assert.equal(api.bfcMidnight(2026, 2, 0, ZONE), Date.UTC(2026, 1, 28, 5), "day 0 is the last of the month before");
+  assert.deepEqual(plain(api.bfcYmd(Date.UTC(2026, 2, 10, 3, 59), ZONE)), [2026, 2, 9]);
+});
+
+test("time of the last measurement: today, yesterday or the date, in the time format of the profile", () => {
+  const hass = (lang, tf) => ({ locale: { language: lang, number_format: "language", time_format: tf }, config: { time_zone: ZONE } });
+  assert.equal(api.bfcWhen(hass("it", "language"), "it", NOW - H, NOW), "Pesata oggi alle 02:00");
+  assert.equal(api.bfcWhen(hass("it", "24"), "it", NOW - 9 * H, NOW), "Pesata ieri alle 18:00");
+  assert.match(api.bfcWhen(hass("en", "12"), "en", NOW - H, NOW), /^Weighed today at 2:00\sAM$/);
+  assert.match(api.bfcWhen(hass("en", "language"), "en", NOW - H, NOW), /^Weighed today at 2:00\sAM$/);
+  assert.equal(api.bfcWhen(hass("en-GB", "language"), "en", NOW - H, NOW), "Weighed today at 02:00");
+  assert.equal(api.bfcWhen(hass("it", "24"), "it", NOW - 3 * DAY, NOW), "Pesata il 7 mar, 02:00");
+  const local = { locale: { language: "it", time_format: "24", time_zone: "local" }, config: { time_zone: ZONE } };
+  assert.equal(api.bfcWhen(local, "it", NOW - H, NOW), "Pesata oggi alle 06:00", "the browser (UTC in the tests)");
 });
 
 test("discovery prefers the Bodymiscale person and skips look-alike sensors", () => {
@@ -154,8 +223,51 @@ test("discovery prefers the Bodymiscale person and skips look-alike sensors", ()
     water: "sensor.sam_water",
     bmi: "sensor.sam_bmi",
     metabolic_age: "sensor.sam_metabolic_age",
-    last: "sensor.sam_last_measurement_time"
+    last: "sensor.sam_last_measurement_time",
+    body_score: "sensor.sam_body_score",
+    bmr: "sensor.sam_basal_metabolism",
+    energy: "sensor.phone_total_calories_burned"
   });
+});
+
+test("energy: total calories on any device, not active, basal or daily ones; the most recent wins", () => {
+  const h = instance();
+  assert.equal(api.bfcDiscover(h, null).energy, "sensor.phone_total_calories_burned");
+  h.states["sensor.watch_total_calories_burned"].last_updated = new Date(NOW).toISOString();
+  assert.equal(api.bfcDiscover(h, null).energy, "sensor.watch_total_calories_burned");
+  h.states["sensor.watch_total_calories_burned"].state = "unavailable";
+  h.states["sensor.phone_total_calories_burned"].state = "unknown";
+  assert.equal(api.bfcDiscover(h, null).energy, null, "the active calories are never taken");
+  h.states["sensor.phone_total_calories_burned"].state = "1500";
+  h.states["sensor.phone_total_calories_burned"].attributes.unit_of_measurement = "kWh";
+  assert.equal(api.bfcDiscover(h, null).energy, null, "not a calorie");
+});
+
+test("body score and basal metabolism only on the device of the weight, with a value", () => {
+  const f = api.bfcDiscover(instance(), "sensor.phone_weight");
+  assert.equal(f.weight, "sensor.phone_weight");
+  assert.equal(f.bmr, null, "the basal metabolic rate of the phone is unknown");
+  assert.equal(f.body_score, null);
+  assert.equal(f.energy, "sensor.phone_total_calories_burned");
+  const h = instance();
+  h.states["sensor.phone_basal_metabolic_rate"].state = "1650";
+  assert.equal(api.bfcDiscover(h, "sensor.phone_weight").bmr, "sensor.phone_basal_metabolic_rate");
+  assert.equal(api.bfcDiscover(h, null).bmr, "sensor.sam_basal_metabolism");
+  h.states["sensor.sam_basal_metabolism"].state = "unknown";
+  assert.equal(api.bfcDiscover(h, null).bmr, null);
+  assert.equal(api.bfcDiscover(h, null).metabolic_age, "sensor.sam_metabolic_age");
+});
+
+test("the title is the name of the Bodymiscale person", () => {
+  const h = instance();
+  assert.equal(api.bfcPersonName(h, "sensor.sam_weight"), "Sam", "by object id");
+  h.entities["bodymiscale.sam"].device_id = "person";
+  h.states["bodymiscale.sam"].attributes.friendly_name = "Sam B.";
+  assert.equal(api.bfcPersonName(h, "sensor.sam_weight"), "Sam B.", "by device");
+  assert.equal(api.bfcPersonName(h, "sensor.withings_weight"), null);
+  assert.equal(api.bfcModel(h, api.bfcResolve({}, h), null, NOW).title, "Sam B.");
+  assert.equal(api.bfcModel(h, api.bfcResolve({ title: "Me" }, h), null, NOW).title, "Me");
+  assert.equal(api.bfcModel(h, api.bfcResolve({ weight_entity: "sensor.withings_weight" }, h), null, NOW).title, "Body composition");
 });
 
 test("discovery follows a configured weight sensor to its device (Withings)", () => {
@@ -198,6 +310,7 @@ test("options of the earlier inline card are accepted", () => {
   const clean = plain(api.bfcCleanConfig(legacy, instance("it")));
   assert.deepEqual(clean, {
     type: "custom:body-figure-card",
+    icon: "mdi:human",
     change_entity: "sensor.sam_weight_change_7_days",
     figure_image: "/local/figure.png"
   });
@@ -223,8 +336,14 @@ test("resolve applies defaults and limits", () => {
   assert.equal(c.change_days, 7);
   assert.equal(c.show_bmi, false);
   assert.equal(c.show_change, true);
-  assert.equal(c.icon, "mdi:human");
+  assert.equal(c.show_energy, true);
+  assert.equal(c.show_body_score, true);
+  assert.equal(c.energy_days, 7);
+  assert.equal(c.icon, "mdi:human-handsup");
   assert.equal(api.bfcResolve({ change_days: 1000 }, instance()).change_days, 365);
+  assert.equal(api.bfcResolve({ energy_days: 30 }, instance()).energy_days, 14);
+  assert.equal(api.bfcResolve({ energy_days: 1 }, instance()).energy_days, 3);
+  assert.equal(api.bfcResolve({ show_energy: false }, instance()).show_energy, false);
 });
 
 test("parts in percent, in another mass unit or without unit", () => {
@@ -245,12 +364,27 @@ test("water in percent from a percentage, a mass or litres", () => {
   assert.equal(api.bfcWaterPercent(null, "%", 80, "kg"), null);
 });
 
-test("BMI categories follow the WHO bounds", () => {
+test("BMI categories follow the WHO bounds; the bar has five bands", () => {
+  assert.deepEqual(plain(api.BFC_BMI_BOUNDS), [18.5, 25, 30, 35, 40]);
   assert.equal(api.bfcBmiZone(18.4), 0);
   assert.equal(api.bfcBmiZone(18.5), 1);
   assert.equal(api.bfcBmiZone(24.9), 1);
   assert.equal(api.bfcBmiZone(25), 2);
+  assert.equal(api.bfcBmiZone(29.9), 2);
   assert.equal(api.bfcBmiZone(30), 3);
+  assert.equal(api.bfcBmiZone(34.9), 3);
+  assert.equal(api.bfcBmiZone(35), 4);
+  assert.equal(api.bfcBmiZone(40), 5);
+  assert.equal(api.BFC_I18N.it[api.BFC_BMI_ZONES[4].key], "Obesità II");
+  const colors = api.BFC_BMI_ZONES.slice(0, 5).map((z) => /#[0-9a-f]{6}/.exec(z.color)[0]);
+  assert.deepEqual(plain(colors), ["#ffc107", "#4caf50", "#ff9800", "#f44336", "#b71c1c"]);
+});
+
+test("body score colours: orange below 50, yellow-green up to 75, green above", () => {
+  assert.match(api.bfcScoreColor(43), /ff9800/);
+  assert.match(api.bfcScoreColor(60), /8bc34a/);
+  assert.match(api.bfcScoreColor(76), /4caf50/);
+  assert.match(api.bfcRingSvg({ locale: { language: "en" } }, 43), />43<\/text>/);
 });
 
 test("the past weight is the last hourly statistic at or before the moment", () => {
@@ -281,6 +415,98 @@ test("the statistics request covers the hours before the moment, in the unit of 
   assert.equal(api.bfcChangeRequest("sensor.x", "", 7, NOW).msg.units, undefined);
 });
 
+/* the daily statistics of a cumulative calories sensor: one row per day */
+const KCAL = [2884, 3105, 3684, 2978, 2980, 2509, 2293];
+function energyRows(slots, values) {
+  return slots.map((s, i) => ({ start: s.ms, end: s.ms + DAY, change: values[i] })).filter((r) => r.change !== undefined);
+}
+
+test("the energy request asks the daily change of the last days in the time zone of the server", () => {
+  const r = api.bfcEnergyRequest("sensor.phone_total_calories_burned", 7, NOW, ZONE);
+  assert.equal(r.msg.type, "recorder/statistics_during_period");
+  assert.equal(r.msg.period, "day");
+  assert.deepEqual(plain(r.msg.types), ["change"]);
+  assert.deepEqual(plain(r.msg.statistic_ids), ["sensor.phone_total_calories_burned"]);
+  assert.equal(r.msg.start_time, "2026-03-04T05:00:00.000Z");
+  assert.equal(r.slots.length, 7);
+  assert.equal(r.slots[6].ms, Date.UTC(2026, 2, 10, 4));
+  assert.deepEqual(plain(r.slots.map((s) => s.today)), [false, false, false, false, false, false, true]);
+  assert.equal(r.slots[0].key, "2026-2-4");
+});
+
+test("kcal of every day from the daily change, today included as a partial day", () => {
+  const r = api.bfcEnergyRequest("sensor.e", 7, NOW, ZONE);
+  const rows = energyRows(r.slots, [2884, undefined, 3684, 2978, 2980, 2509, 812.4]);
+  rows.push({ start: new Date(r.slots[0].ms - DAY).toISOString(), change: 9999 });
+  const days = api.bfcEnergyDays(rows, r.slots, ZONE, "kcal");
+  assert.deepEqual(plain(days.map((d) => d.kcal)), [2884, null, 3684, 2978, 2980, 2509, 812.4]);
+  assert.equal(days[6].today, true);
+  const iso = api.bfcEnergyDays(rows.map((x) => Object.assign({}, x, { start: new Date(x.start).toISOString() })), r.slots, ZONE, "kcal");
+  assert.equal(iso[0].kcal, 2884, "ISO dates as well");
+  assert.equal(api.bfcEnergyDays(energyRows(r.slots, [2884000]), r.slots, ZONE, "cal")[0].kcal, 2884, "calories");
+  assert.equal(api.bfcEnergyDays(energyRows(r.slots, [-50]), r.slots, ZONE, "kcal")[0].kcal, 0);
+  assert.deepEqual(plain(api.bfcEnergyDays(undefined, r.slots, ZONE, "kcal").map((d) => d.kcal)), [null, null, null, null, null, null, null]);
+});
+
+test("the average counts only the complete days", () => {
+  const r = api.bfcEnergyRequest("sensor.e", 7, NOW, ZONE);
+  const days = api.bfcEnergyDays(energyRows(r.slots, KCAL), r.slots, ZONE, "kcal");
+  assert.equal(Math.round(api.bfcEnergyAverage(days)), 3023);
+  days[1].kcal = null;
+  assert.equal(Math.round(api.bfcEnergyAverage(days)), Math.round((2884 + 3684 + 2978 + 2980 + 2509) / 5));
+  assert.equal(api.bfcEnergyAverage([{ today: true, kcal: 900 }]), null);
+});
+
+test("the scale of the flames and the level of the basal metabolism", () => {
+  const d = (values) => values.map((kcal, i) => ({ kcal, today: i === values.length - 1 }));
+  assert.deepEqual(plain(api.bfcEnergyScale(d(KCAL), 1878)), { lo: 1200, hi: 4000 });
+  assert.deepEqual(plain(api.bfcEnergyScale(d([2500, 4120]), 1878)), { lo: 1200, hi: 4500 });
+  assert.deepEqual(plain(api.bfcEnergyScale(d([950, 2000]), 1878)), { lo: 900, hi: 4000 }, "a low day lowers the start");
+  assert.deepEqual(plain(api.bfcEnergyScale(d([2000, 2100]), 1150)), { lo: 1100, hi: 4000 }, "so does a low basal metabolism");
+  assert.deepEqual(plain(api.bfcEnergyScale(d([null, 2100]), 0)), { lo: 1200, hi: 4000 });
+  const s = { lo: 1200, hi: 4000 };
+  assert.ok(Math.abs(api.bfcEnergyLevel(1878, s) - 678 / 2800) < 1e-12);
+  assert.equal(api.bfcEnergyLevel(5000, s), 1);
+  assert.equal(api.bfcEnergyLevel(100, s), 0);
+});
+
+test("the flame chart: one flame per day, two tones, the basal line, labels and tooltips", () => {
+  const h = { locale: { language: "it", number_format: "language" }, config: { time_zone: ZONE } };
+  const r = api.bfcEnergyRequest("sensor.e", 7, NOW, ZONE);
+  const days = api.bfcEnergyDays(energyRows(r.slots, KCAL), r.slots, ZONE, "kcal");
+  const c = api.bfcEnergySvg(h, "it", days, { entity: "sensor.bmr", value: 1878 }, { energy: 'sensor.e"x', bmr: "sensor.bmr" });
+  assert.equal((c.svg.match(/class="flame/g) || []).length, 7);
+  assert.equal((c.svg.match(/class="flame today"/g) || []).length, 1);
+  assert.equal((c.svg.match(/class="foutline"/g) || []).length, 1, "today is dashed");
+  assert.equal((c.svg.match(/fill="#ffcc80"/g) || []).length, 7, "the resting part of every day");
+  assert.ok(c.svg.indexOf('class="bmrline"') > 0 && c.svg.indexOf('data-entity="sensor.bmr"') > 0);
+  assert.ok(c.svg.indexOf('data-entity="sensor.e&quot;x"') > 0, "entity ids are escaped");
+  assert.match(c.svg, /<text class="fval hot"[^>]*>3,7K<\/text>/);
+  assert.match(c.svg, /<text class="fday"[^>]*>gio 5<\/text>/);
+  assert.match(c.svg, /<text class="fday today"[^>]*>oggi<\/text>/);
+  assert.match(c.svg, />basale<\/text>/);
+  assert.match(c.svg, />1878<\/text>/, "Italian groups digits only from five");
+  assert.equal(c.tips[2], "ven 6 marzo · 3684 kcal · attività 1806 kcal");
+  const plainChart = api.bfcEnergySvg(h, "it", days, null, { energy: "sensor.e" });
+  assert.ok(plainChart.svg.indexOf("bmrline") < 0 && plainChart.svg.indexOf("#ffcc80") < 0, "no basal: one tone, no line");
+  assert.equal(plainChart.tips[2], "ven 6 marzo · 3684 kcal");
+});
+
+test("the flame chart thins out the labels of 14 days and shortens long ones", () => {
+  const h = { locale: { language: "en", number_format: "language" }, config: { time_zone: ZONE } };
+  const r = api.bfcEnergyRequest("sensor.e", 14, NOW, ZONE);
+  const days = api.bfcEnergyDays(energyRows(r.slots, KCAL.concat(KCAL)), r.slots, ZONE, "kcal");
+  const c = api.bfcEnergySvg(h, "en", days, { value: 1878 }, { energy: "sensor.e", bmr: "sensor.b" });
+  assert.equal((c.svg.match(/class="flame/g) || []).length, 14);
+  assert.equal((c.svg.match(/class="fday/g) || []).length, 7, "one day label out of two");
+  assert.match(c.svg, /class="fday today"/);
+  assert.ok((c.svg.match(/class="fval/g) || []).length <= 8);
+  assert.equal(api.bfcShorten("Grundumsatzgrundumsatz", 9.5, 44), "Grundum…");
+  assert.equal(api.bfcShorten("basal", 9.5, 44), "basal");
+  assert.equal(api.bfcLabelStep(["Mon 12"], 10, 50), 1);
+  assert.equal(api.bfcLabelStep(["Mon 12"], 10, 25), 2);
+});
+
 test("model: parts, rest, change, details and BMI", () => {
   const h = instance("en");
   const c = api.bfcResolve({}, h);
@@ -294,6 +520,8 @@ test("model: parts, rest, change, details and BMI", () => {
   assert.equal(m.water.value, 55);
   assert.equal(m.age.value, 35);
   assert.equal(m.bmi.zone, 1);
+  assert.equal(m.score.value, 71);
+  assert.equal(m.bmr.value, 1700);
   assert.equal(m.lastMs, NOW - 2 * H);
   assert.equal(m.parts[0].name, "Muscle");
   assert.equal(api.bfcModel(instance("it"), c, null, NOW).parts[0].name, "Muscoli");
@@ -302,13 +530,15 @@ test("model: parts, rest, change, details and BMI", () => {
 test("model: no rest below 0.5%, parts above the weight scaled, options hide sections", () => {
   const h = instance("en");
   h.states["sensor.sam_muscle_mass"].state = "56.8";
-  const c = api.bfcResolve({ show_details: false, show_bmi: false, show_change: false }, h);
+  const c = api.bfcResolve({ show_details: false, show_bmi: false, show_change: false, show_body_score: false, show_energy: false }, h);
   const m = api.bfcModel(h, c, 70, NOW);
   assert.deepEqual(plain(m.parts.map((p) => p.key)), ["muscle", "fat", "bone"]);
   assert.equal(m.delta, null);
   assert.equal(m.water, null);
   assert.equal(m.age, null);
   assert.equal(m.bmi, null);
+  assert.equal(m.score, null);
+  assert.equal(m.bmr, null);
   h.states["sensor.sam_muscle_mass"].state = "60";
   const over = api.bfcModel(h, c, null, NOW);
   assert.ok(Math.abs(over.parts.reduce((a, p) => a + p.frac, 0) - 1) < 1e-9);
@@ -325,54 +555,36 @@ test("model: a change sensor wins over the statistics; unknown values stay empty
   assert.ok(m.parts.every((p) => p.mass === null && p.frac === 0));
   h.states["sensor.sam_last_measurement_time"].state = "unknown";
   assert.equal(api.bfcModel(h, api.bfcResolve({}, h), null, NOW).lastMs, null);
+  for (const id of ["sensor.sam_water", "sensor.sam_metabolic_age", "sensor.sam_bmi", "sensor.sam_body_score"]) h.states[id].state = "unavailable";
+  const gone = api.bfcModel(h, api.bfcResolve({}, h), null, NOW);
+  assert.deepEqual([gone.water, gone.age, gone.bmi, gone.score], [null, null, null, null], "unavailable sensors are hidden, not shown as --");
 });
 
-test("callouts never overlap and stay in the drawing", () => {
-  const items = [
-    { y: 180, right: true }, { y: 176, right: true }, { y: 20, right: true }, { y: 24, right: true },
-    { y: 100, right: false }, { y: 101, right: false }
-  ];
-  api.bfcLayout(items);
-  const g = api.BFC_GEO;
-  for (const right of [true, false]) {
-    const side = items.filter((i) => i.right === right).sort((a, b) => a.top - b.top);
-    for (const it of side) assert.ok(it.top >= 2 && it.top + g.boxH <= 198, "inside: " + it.top);
-    for (let i = 1; i < side.length; i++) assert.ok(side[i].top - side[i - 1].top >= g.boxH + g.gap - 1e-9);
-  }
-});
-
-test("the figure is clipped by the silhouette and escapes names and colours", () => {
+test("the figure is clipped by the silhouette, one band per part, names and colours escaped", () => {
   const h = instance("en");
   const c = api.bfcResolve({ muscle_name: "<b>M</b>", fat_color: '"red' }, h);
   const m = api.bfcModel(h, c, null, NOW);
   const fig = api.BFC_FIGURE;
-  const svg = api.bfcFigureSvg(h, m, fig, api.bfcFit(fig.box), (y) => [120, 180]);
+  const svg = api.bfcFigureSvg(h, m, fig);
   assert.ok(svg.indexOf('clip-rule="evenodd"') > 0);
-  assert.equal((svg.match(/class="callout"/g) || []).length, 4);
+  assert.equal((svg.match(/class="fband"/g) || []).length, 4);
   assert.ok(svg.indexOf("<b>M</b>") < 0 && svg.indexOf("&lt;b&gt;M&lt;/b&gt;") > 0);
   assert.ok(svg.indexOf('fill=""red"') < 0);
   assert.ok(svg.indexOf('data-entity="sensor.sam_body_fat"') > 0);
-  assert.ok(/cx="175\.0"/.test(svg), "dot inside the silhouette on the right");
+  assert.ok(svg.indexOf('data-entity="sensor.sam_weight"') > 0, "the rest opens the weight");
+  const ys = Array.from(svg.matchAll(/class="fband"[^>]* y="([\d.]+)"[^>]* height="([\d.]+)"/g)).map((x) => [+x[1], +x[2]]);
+  assert.ok(Math.abs(ys[0][0] + ys[0][1] - (fig.box[1] + fig.box[3])) < 1, "muscle at the bottom");
+  assert.ok(ys[0][0] > ys[1][0] && ys[1][0] > ys[2][0] && ys[2][0] > ys[3][0], "then fat, bone and the rest above");
   assert.match(api.bfcFigureLabel(h, m), /^Body composition: <b>M<\/b> 56.0 kg \(70%\)/);
+  const v = api.bfcFigureBox([100, 40, 300, 420]);
+  assert.ok(v[0] < 100 && v[1] < 40 && v[0] + v[2] > 400 && v[1] + v[3] > 460);
 });
 
-test("a callout moves to the side where the body is", () => {
+test("the height of the card follows the sections shown", () => {
   const h = instance("en");
-  const m = api.bfcModel(h, api.bfcResolve({}, h), null, NOW);
-  const fig = api.BFC_FIGURE;
-  /* the body is only on the right at every height: every callout goes right */
-  const svg = api.bfcFigureSvg(h, m, fig, api.bfcFit(fig.box), () => [170, 200]);
-  const xs = (svg.match(/<rect x="(\d+)" y="[\d.]+" width="88"/g) || []).map((s) => Number(/x="(\d+)"/.exec(s)[1]));
-  assert.equal(xs.length, 4);
-  assert.ok(xs.every((x) => x === 208), JSON.stringify(xs));
-});
-
-test("the silhouette fits the drawing standing on the ground", () => {
-  const f = api.bfcFit([100, 40, 300, 420]);
-  const g = api.BFC_GEO;
-  assert.ok(300 * f.s <= g.maxW + 1e-9 && 420 * f.s <= g.maxH + 1e-9);
-  assert.ok(Math.abs(f.ty + f.s * 460 - g.bottom) < 1e-9);
-  assert.ok(Math.abs(f.tx + f.s * 250 - g.cx) < 1e-9);
+  const all = api.bfcHeight(api.bfcResolve({}, h));
+  const none = api.bfcHeight(api.bfcResolve({ show_energy: false, show_details: false }, h));
+  assert.ok(all > none + 200);
 });
 
 test("the built-in silhouette is traced and sane", () => {

@@ -12,9 +12,9 @@ const OUT = path.join(ROOT, "images");
 const ORIGIN = "http://ha.local";
 
 const icons = {
-  "mdi:human": mdi.mdiHuman, "mdi:trending-down": mdi.mdiTrendingDown, "mdi:trending-up": mdi.mdiTrendingUp,
+  "mdi:human-handsup": mdi.mdiHumanHandsup, "mdi:trending-down": mdi.mdiTrendingDown, "mdi:trending-up": mdi.mdiTrendingUp,
   "mdi:trending-neutral": mdi.mdiTrendingNeutral, "mdi:water-percent": mdi.mdiWaterPercent,
-  "mdi:calendar-account": mdi.mdiCalendarAccount
+  "mdi:cake-variant": mdi.mdiCakeVariant, "mdi:scale-bathroom": mdi.mdiScaleBathroom
 };
 
 const THEMES = {
@@ -35,7 +35,8 @@ customElements.define("ha-icon", class extends HTMLElement {
 });
 </script></body></html>`;
 
-/* a fictional person on a fictional scale (a Bodymiscale-like device) */
+/* a fictional person on a fictional scale (a Bodymiscale-like device) and a
+   fictional phone that counts the calories burned */
 function demo(lang, now) {
   const H = 3600000, DAY = 86400000;
   const sensors = [
@@ -46,6 +47,8 @@ function demo(lang, now) {
     ["sensor.demo_water", "56.8", "%", "water", null],
     ["sensor.demo_metabolic_age", "31", "years", "metabolic_age", null],
     ["sensor.demo_bmi", "24.2", null, "bmi", null],
+    ["sensor.demo_body_score", "82", null, "body_score", null],
+    ["sensor.demo_basal_metabolism", "1690", "kcal", "basal_metabolism", null],
     ["sensor.demo_last_measurement_time", new Date(now - 2 * H - 7 * 60000).toISOString(), null, "last_measurement_time", "timestamp"]
   ];
   const states = {}, entities = {};
@@ -56,10 +59,16 @@ function demo(lang, now) {
     states[id] = { state, attributes };
     entities[id] = { entity_id: id, device_id: "demo_person", platform: "bodymiscale", translation_key: key };
   }
+  states["bodymiscale.demo"] = { state: "ok", attributes: { friendly_name: "Alex" } };
+  states["sensor.demo_phone_total_calories_burned"] = { state: "184320", attributes: { unit_of_measurement: "kcal", state_class: "total_increasing" } };
+  entities["sensor.demo_phone_total_calories_burned"] = { entity_id: "sensor.demo_phone_total_calories_burned", device_id: "demo_phone", platform: "health_connect" };
   /* hourly statistics of the weight around 7 days ago */
   const stats = [];
   for (let t = now - 10 * DAY; t < now - 6 * DAY; t += H) stats.push({ start: t - (t % H), end: t - (t % H) + H, mean: 79.0 });
-  return { hass: { language: lang, locale: { language: lang, number_format: "language" }, states, entities }, stats };
+  /* kcal burned on each of the last days, today so far last */
+  const kcal = [2410, 2630, 3150, 2280, 2560, 2920, 1390];
+  return { hass: { language: lang, locale: { language: lang, number_format: "language", time_format: "language", time_zone: "server" },
+    config: { time_zone: "UTC" }, states, entities }, stats, kcal };
 }
 
 (async () => {
@@ -71,14 +80,18 @@ function demo(lang, now) {
     await page.goto(ORIGIN + "/");
     await page.addScriptTag({ path: CARD });
     await page.evaluate((d) => {
-      d.hass.callWS = async (msg) => ({ [msg.statistic_ids[0]]: d.stats });
+      d.hass.callWS = async (msg) => {
+        if (msg.period !== "day") return { [msg.statistic_ids[0]]: d.stats };
+        const start = Date.parse(msg.start_time);
+        return { [msg.statistic_ids[0]]: d.kcal.map((change, i) => ({ start: start + i * 86400000, change })) };
+      };
       const card = document.createElement("body-figure-card");
       card.setConfig({ type: "custom:body-figure-card" });
       document.getElementById("host").appendChild(card);
       card.hass = d.hass;
       window.card = card;
     }, demo(lang, Date.now()));
-    await page.waitForFunction(() => !window.card.shadowRoot.getElementById("delta").hidden);
+    await page.waitForFunction(() => !window.card.shadowRoot.getElementById("delta").hidden && window.card.shadowRoot.querySelector(".flame"));
     await page.waitForTimeout(600);
     await page.locator("#host").screenshot({ path: file });
     await page.close();

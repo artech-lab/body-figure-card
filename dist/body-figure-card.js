@@ -4,13 +4,16 @@
  *
  * A dashboard card for smart scales: the body composition (muscle, fat, bone
  * and the rest) drawn as coloured bands inside a human silhouette, with the
- * weight, its change over the last days, water, metabolic age and BMI.
+ * weight, its change over the last days, BMI, water, metabolic age, the body
+ * score and the energy burned in the last days.
  *
  * Works out of the box: the card finds the weight sensor of the scale and the
  * body composition sensors of the same device by itself (Bodymiscale, Withings
- * and most scale integrations). The change of the weight comes from the
- * long-term statistics of the recorder: no helpers to create. The silhouette
- * is built in; any PNG or MDI icon can replace it, traced in the browser.
+ * and most scale integrations), and the total calories burned on any device
+ * (Health Connect, for example). The change of the weight and the energy of
+ * every day come from the long-term statistics of the recorder: no helpers to
+ * create. The silhouette is built in; any PNG or MDI icon can replace it,
+ * traced in the browser.
  *
  * Copyright (C) 2026 The body-figure-card contributors
  *
@@ -24,27 +27,33 @@
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * The source is plain ASCII: non-ASCII characters are written as \u escapes.
+ * The source is UTF-8: write accented letters and symbols as they are. Only
+ * invisible or ambiguous characters (no-break space, controls) are written as
+ * \u escapes; tests/check-encoding.mjs rejects them as real characters.
  */
 
-const BFC_VERSION = "1.0.1";
+const BFC_VERSION = "2.0.0";
 const BFC_TAG = "body-figure-card";
 const BFC_EDITOR_TAG = BFC_TAG + "-editor";
 const BFC_REPO_URL = "https://github.com/artech-lab/body-figure-card";
 const BFC_SVGNS = "http://www.w3.org/2000/svg";
-const BFC_DOT = "\u00b7";
-const BFC_MINUS = "\u2212";
+const BFC_DOT = "·";
+const BFC_MINUS = "−";
+const BFC_ELLIPSIS = "…";
 const BFC_MINUTE = 60000;
 const BFC_HOUR = 3600000;
 const BFC_DAY = 86400000;
 
 const BFC_DEFAULTS = {
-  icon: "mdi:human",
+  icon: "mdi:human-handsup",
   decimals: 1,
   change_days: 7,
+  energy_days: 7,
   show_change: true,
   show_details: true,
-  show_bmi: true
+  show_bmi: true,
+  show_body_score: true,
+  show_energy: true
 };
 
 /* The body composition, from the bottom of the silhouette to the top. The rest
@@ -57,7 +66,9 @@ const BFC_PARTS = [
 const BFC_OTHER_COLOR = "#607d8b";
 
 /* Sensors found on the device of the weight sensor. */
-const BFC_COMPANIONS = ["muscle", "fat", "bone", "water", "bmi", "metabolic_age", "last"];
+const BFC_COMPANIONS = ["muscle", "fat", "bone", "water", "bmi", "metabolic_age", "last", "body_score", "bmr"];
+/* Every sensor the card can find by itself: the energy is on any device. */
+const BFC_FOUND = BFC_COMPANIONS.concat(["energy"]);
 
 /* Options of the earlier inline card, renamed by the editor. */
 const BFC_LEGACY = {
@@ -74,6 +85,8 @@ const BFC_DROPPED = ["unit", "seg1_is_percent", "seg2_is_percent", "seg3_is_perc
 
 /* Mass units Home Assistant uses, in kg. */
 const BFC_MASS = { kg: 1, g: 0.001, mg: 0.000001, lb: 0.45359237, lbs: 0.45359237, oz: 0.028349523125, st: 6.35029318 };
+/* Energy units of the calories sensors, in kcal ("Cal" is the food calorie). */
+const BFC_KCAL = { kcal: 1, Cal: 1, cal: 0.001 };
 
 /* Words that identify the sensors of a scale, whatever the integration and the
    language. Matched in entity id, friendly name and translation key. */
@@ -86,15 +99,33 @@ const BFC_KINDS = {
     keys: ["weight"]
   },
   metabolic_age: {
-    words: ["metabolic age", "metabolic_age", "eta metabolica", "et\u00e0 metabolica", "body age", "body_age",
-      "age m\u00e9tabolique", "\u00e2ge m\u00e9tabolique", "metabolisches alter"],
+    words: ["metabolic age", "metabolic_age", "eta metabolica", "età metabolica", "body age", "body_age",
+      "age métabolique", "âge métabolique", "metabolisches alter"],
     not: [],
     keys: ["metabolic_age"]
   },
+  body_score: {
+    words: ["body score", "body_score", "punteggio corporeo", "punteggio del corpo", "punteggio fisico",
+      "score corporel", "körperwert", "körper-score"],
+    not: ["goal", "target", "obiettivo"],
+    keys: ["body_score"]
+  },
+  bmr: {
+    words: ["basal metabolism", "basal_metabolism", "metabolismo basale", "bmr", "basal metabolic rate",
+      "basal_metabolic_rate", "métabolisme de base", "grundumsatz"],
+    not: ["goal", "target", "obiettivo"],
+    keys: ["basal_metabolism", "bmr", "basal_metabolic_rate"]
+  },
+  energy: {
+    words: ["total calories", "total_calories", "calorie totali", "total energy", "total_energy", "calories burned",
+      "calories_burned", "calorie bruciate", "energia totale", "energy burned"],
+    not: ["active", "attiv", "basal", "basale", "resting", "riposo", "bmr", "goal", "target", "obiettivo"],
+    keys: ["total_calories_burned", "total_calories", "calories_burned"]
+  },
   bmi: { words: ["bmi", "body mass index", "imc"], not: ["ideal", "target", "goal"], keys: ["bmi"] },
   last: {
-    words: ["measurement", "measured", "weigh", "pesatura", "pesata", "rilevazione", "misurazione", "pes\u00e9e",
-      "mesure", "messung", "wiegen", "w\u00e4gung"],
+    words: ["measurement", "measured", "weigh", "pesatura", "pesata", "rilevazione", "misurazione", "pesée",
+      "mesure", "messung", "wiegen", "wägung"],
     not: ["reboot", "boot", "alarm", "backup", "update", "sleep", "motion", "analysis", "analisi", "uptime", "seen"],
     keys: ["last_measurement_time", "last_measurement", "last_weighing"]
   },
@@ -117,18 +148,28 @@ const BFC_KINDS = {
   }
 };
 
-/* WHO adult BMI categories: lower bounds of every category after the first. */
-const BFC_BMI_BOUNDS = [18.5, 25, 30];
+/* WHO adult BMI classification: lower bounds of every category after the
+   first (underweight, normal, pre-obesity, obesity class I, II and III). */
+const BFC_BMI_BOUNDS = [18.5, 25, 30, 35, 40];
 const BFC_BMI_ZONES = [
-  { key: "bmi_underweight", color: "var(--amber-color, #ffb300)" },
-  { key: "bmi_normal", color: "var(--green-color, #66bb6a)" },
-  { key: "bmi_overweight", color: "var(--orange-color, #ffa726)" },
-  { key: "bmi_obesity", color: "var(--red-color, #ef5350)" }
+  { key: "bmi_underweight", color: "var(--amber-color, #ffc107)" },
+  { key: "bmi_normal", color: "var(--green-color, #4caf50)" },
+  { key: "bmi_overweight", color: "var(--orange-color, #ff9800)" },
+  { key: "bmi_obesity1", color: "var(--red-color, #f44336)" },
+  { key: "bmi_obesity2", color: "#b71c1c" },
+  { key: "bmi_obesity3", color: "#b71c1c" }
 ];
+/* The BMI bar: from 15 to 40, one segment per category up to class II. */
+const BFC_BMI_SCALE = [15, 40];
 
-/* Geometry of the drawing (viewBox 0 0 300 200): the silhouette fits a 108 x 184
-   box standing on y = 190 and centred on x = 150; callouts on both sides. */
-const BFC_GEO = { cx: 150, bottom: 190, maxW: 108, maxH: 184, fillX: 92, fillW: 120, boxW: 88, boxH: 36, gap: 4 };
+/* Colours of the body score ring and of the energy chart. */
+const BFC_SCORE_COLORS = ["var(--orange-color, #ff9800)", "var(--light-green-color, #8bc34a)", "var(--green-color, #4caf50)"];
+const BFC_ENERGY = { rest: "#ffcc80", low: "#ffca28", mid: "#ff9800", high: "#f4511e", today: "#ff9800" };
+
+/* Outer outline of the MDI "fire" icon (24 x 24): one flame per day. */
+const BFC_FLAME = "M17.66 11.2C17.43 10.9 17.15 10.64 16.89 10.38C16.22 9.78 15.46 9.35 14.82 8.72C13.33 7.26 13 4.85 13.95 3C13 3.23 12.17 3.75 11.46 4.32C8.87 6.4 7.85 10.07 9.07 13.22C9.11 13.32 9.15 13.42 9.15 13.55C9.15 13.77 9 13.97 8.8 14.05C8.57 14.15 8.33 14.09 8.14 13.93C8.08 13.88 8.04 13.83 8 13.76C6.87 12.33 6.69 10.28 7.45 8.64C5.78 10 4.87 12.3 5 14.47C5.06 14.97 5.12 15.47 5.29 15.97C5.43 16.57 5.7 17.17 6 17.7C7.08 19.43 8.95 20.67 10.96 20.92C13.1 21.19 15.39 20.8 17.03 19.32C18.86 17.66 19.5 15 18.56 12.72L18.43 12.46C18.22 12 17.66 11.2 17.66 11.2Z";
+/* Its vertical extent and horizontal centre, in icon units. */
+const BFC_FLAME_BOX = { top: 3, bottom: 21.05, cx: 12.25, width: 14.6 };
 
 /* Default silhouette, traced by scripts/figure.cjs from assets/figure.png with
    bfcTraceImage (the same code that traces a custom image in the browser).
@@ -144,38 +185,53 @@ const BFC_FIGURE = {
 const BFC_I18N = {
   en: {
     card_name: "Body Figure Card",
-    card_description: "Body composition inside a silhouette: weight, muscle, fat and bone, weight change, water, metabolic age and BMI.",
+    card_description: "Body composition inside a silhouette: weight and its change, muscle, fat and bone, BMI, water, metabolic age, body score and energy burned.",
     default_title: "Body composition",
+    weight: "Weight",
     muscle: "Muscle",
     fat: "Fat",
     bone: "Bone",
     other: "Other",
-    last_measurement: "last measurement {when}",
-    now: "just now",
-    rel_min: "{n} min ago",
-    rel_hour: "{n} h ago",
-    rel_day: "{n} d ago",
-    change_period: "{n} d",
+    weighed_today: "Weighed today at {time}",
+    weighed_yesterday: "Weighed yesterday at {time}",
+    weighed_on: "Weighed on {date}",
+    change_chip: "{value} in {n} days",
+    change_chip_one: "{value} in 1 day",
     change_title: "Change over the last {n} days",
     water: "Water",
     metabolic_age: "Metabolic age",
     years: "{n} years",
+    body_score: "Body score",
     bmi: "BMI",
     bmi_underweight: "Underweight",
     bmi_normal: "Normal weight",
     bmi_overweight: "Overweight",
-    bmi_obesity: "Obesity",
+    bmi_obesity1: "Obesity class I",
+    bmi_obesity2: "Obesity class II",
+    bmi_obesity3: "Obesity class III",
+    energy_title: "Energy burned · {n} days",
+    energy_average: "avg {value} kcal",
+    energy_average_title: "Average of the complete days: {value} kcal",
+    energy_today: "today",
+    energy_bmr: "basal",
+    energy_bmr_title: "Basal metabolism: {value} kcal",
+    energy_tip: "{date} · {kcal} kcal",
+    energy_tip_active: "{date} · {kcal} kcal · activity {active} kcal",
+    energy_no_data: "Not enough data yet",
     figure_label: "Body composition: {parts}",
     no_sensors: "No weight sensor found",
     no_sensors_hint: "Pick the weight sensor of your scale in the card editor.",
-    ed_title: "Title",
+    ed_title: "Title (empty = name of the person, if known)",
     ed_icon: "Icon",
     ed_weight_entity: "Weight sensor (optional, found automatically)",
     ed_decimals: "Decimals",
     ed_change_days: "Days of the weight change",
+    ed_energy_days: "Days of the energy chart (3-14)",
     ed_show_change: "Show the weight change",
     ed_show_details: "Show water and metabolic age",
     ed_show_bmi: "Show BMI",
+    ed_show_body_score: "Show the body score",
+    ed_show_energy: "Show the energy burned",
     ed_figure: "Silhouette",
     ed_figure_image: "Image to trace (URL of a PNG with transparency, or of a dark figure on a light background)",
     ed_figure_icon: "Or an MDI icon (used when there is no image)",
@@ -196,42 +252,60 @@ const BFC_I18N = {
     ed_bmi_entity: "BMI sensor",
     ed_water_entity: "Water sensor (% or kg)",
     ed_metabolic_age_entity: "Metabolic age sensor",
-    ed_last_entity: "Time of the last measurement (timestamp sensor)"
+    ed_body_score_entity: "Body score sensor",
+    ed_last_entity: "Time of the last measurement (timestamp sensor)",
+    ed_energy_entity: "Total calories burned (cumulative sensor in kcal, e.g. Health Connect)",
+    ed_bmr_entity: "Basal metabolism sensor (kcal)"
   },
   it: {
     card_name: "Body Figure Card",
-    card_description: "Composizione corporea dentro una sagoma: peso, muscoli, grasso e ossa, variazione del peso, acqua, et\u00e0 metabolica e BMI.",
+    card_description: "Composizione corporea dentro una sagoma: peso e variazione, muscoli, grasso e ossa, BMI, acqua, età metabolica, body score ed energia spesa.",
     default_title: "Composizione corporea",
+    weight: "Peso",
     muscle: "Muscoli",
     fat: "Grasso",
     bone: "Ossa",
     other: "Altro",
-    last_measurement: "ultima rilevazione {when}",
-    now: "adesso",
-    rel_min: "{n} min fa",
-    rel_hour: "{n} h fa",
-    rel_day: "{n} g fa",
-    change_period: "{n} gg",
+    weighed_today: "Pesata oggi alle {time}",
+    weighed_yesterday: "Pesata ieri alle {time}",
+    weighed_on: "Pesata il {date}",
+    change_chip: "{value} in {n} giorni",
+    change_chip_one: "{value} in 1 giorno",
     change_title: "Variazione negli ultimi {n} giorni",
     water: "Acqua",
-    metabolic_age: "Et\u00e0 metabolica",
+    metabolic_age: "Età metabolica",
     years: "{n} anni",
+    body_score: "Body score",
     bmi: "BMI",
     bmi_underweight: "Sottopeso",
     bmi_normal: "Normopeso",
     bmi_overweight: "Sovrappeso",
-    bmi_obesity: "Obesit\u00e0",
+    bmi_obesity1: "Obesità I",
+    bmi_obesity2: "Obesità II",
+    bmi_obesity3: "Obesità III",
+    energy_title: "Energia spesa · {n} giorni",
+    energy_average: "media {value} kcal",
+    energy_average_title: "Media dei giorni completi: {value} kcal",
+    energy_today: "oggi",
+    energy_bmr: "basale",
+    energy_bmr_title: "Metabolismo basale: {value} kcal",
+    energy_tip: "{date} · {kcal} kcal",
+    energy_tip_active: "{date} · {kcal} kcal · attività {active} kcal",
+    energy_no_data: "Dati insufficienti",
     figure_label: "Composizione corporea: {parts}",
     no_sensors: "Nessun sensore di peso trovato",
     no_sensors_hint: "Scegli il sensore del peso della bilancia nell'editor della card.",
-    ed_title: "Titolo",
+    ed_title: "Titolo (vuoto = nome della persona, se noto)",
     ed_icon: "Icona",
     ed_weight_entity: "Sensore del peso (opzionale, trovato automaticamente)",
     ed_decimals: "Decimali",
     ed_change_days: "Giorni della variazione del peso",
+    ed_energy_days: "Giorni del grafico dell'energia (3-14)",
     ed_show_change: "Mostra la variazione del peso",
-    ed_show_details: "Mostra acqua ed et\u00e0 metabolica",
+    ed_show_details: "Mostra acqua ed età metabolica",
     ed_show_bmi: "Mostra il BMI",
+    ed_show_body_score: "Mostra il body score",
+    ed_show_energy: "Mostra l'energia spesa",
     ed_figure: "Sagoma",
     ed_figure_image: "Immagine da ricalcare (URL di un PNG con trasparenza, o di una figura scura su fondo chiaro)",
     ed_figure_icon: "Oppure un'icona MDI (usata se manca l'immagine)",
@@ -251,8 +325,11 @@ const BFC_I18N = {
     ed_change_entity: "Sensore della variazione del peso (opzionale; vuoto = dalle statistiche a lungo termine)",
     ed_bmi_entity: "Sensore del BMI",
     ed_water_entity: "Sensore dell'acqua (% o kg)",
-    ed_metabolic_age_entity: "Sensore dell'et\u00e0 metabolica",
-    ed_last_entity: "Ora dell'ultima rilevazione (sensore timestamp)"
+    ed_metabolic_age_entity: "Sensore dell'età metabolica",
+    ed_body_score_entity: "Sensore del body score",
+    ed_last_entity: "Ora dell'ultima rilevazione (sensore timestamp)",
+    ed_energy_entity: "Calorie totali bruciate (sensore cumulativo in kcal, es. Health Connect)",
+    ed_bmr_entity: "Sensore del metabolismo basale (kcal)"
   }
 };
 
@@ -260,30 +337,35 @@ const BFC_I18N = {
 /* Language and formatting                                             */
 /* ------------------------------------------------------------------ */
 
-/* Language of the card: the Home Assistant profile, else the browser; English
-   when the language is not available. */
-function bfcLang(hass) {
+/* Language of the Home Assistant profile, else of the browser, as a BCP 47 tag. */
+function bfcLanguage(hass) {
   const l = (hass && ((hass.locale && hass.locale.language) || hass.language)) ||
     (typeof navigator !== "undefined" ? navigator.language : "en");
-  const code = String(l || "en").toLowerCase().split(/[-_]/)[0];
+  return String(l || "en").replace(/_/g, "-");
+}
+
+/* Language of the texts: regional variants use the base language (de-AT ->
+   de), languages without a dictionary fall back to English. */
+function bfcLang(hass) {
+  const code = bfcLanguage(hass).toLowerCase().split("-")[0];
   return BFC_I18N[code] ? code : "en";
 }
 
 /* Locale for numbers, following the number format of the profile like the
    Home Assistant frontend. undefined means the format of the browser. */
 function bfcLocale(hass) {
-  const lang = String((hass && ((hass.locale && hass.locale.language) || hass.language)) || "en").replace("_", "-");
   const fmt = hass && hass.locale && hass.locale.number_format;
   if (fmt === "comma_decimal") return "en-US";
   if (fmt === "decimal_comma") return "de";
   if (fmt === "space_comma") return "fr";
   if (fmt === "system") return undefined;
-  return lang;
+  return bfcLanguage(hass);
 }
 
-/* Language and number format: the card is rebuilt when they change. */
+/* Language, number and time format: the card is rebuilt when they change. */
 function bfcLocaleKey(hass) {
-  return bfcLang(hass) + "|" + String(bfcLocale(hass)) + "|" + String(hass && hass.locale && hass.locale.number_format);
+  const l = (hass && hass.locale) || {};
+  return [bfcLang(hass), bfcLanguage(hass), String(bfcLocale(hass)), l.number_format, l.time_format, l.time_zone].join("|");
 }
 
 function bfcT(lang, key, vars) {
@@ -318,15 +400,25 @@ function bfcUnit(hass, id) {
   return st && st.attributes && st.attributes.unit_of_measurement ? String(st.attributes.unit_of_measurement) : "";
 }
 
+function bfcNumberFormat(hass, opts) {
+  const o = Object.assign({}, opts);
+  if (hass && hass.locale && hass.locale.number_format === "none") o.useGrouping = false;
+  try {
+    return new Intl.NumberFormat(bfcLocale(hass), o);
+  } catch (e) {
+    return new Intl.NumberFormat("en", o);
+  }
+}
+
 function bfcFormat(hass, value, decimals) {
   if (value === null || value === undefined || !isFinite(value)) return "--";
-  const opts = { minimumFractionDigits: decimals, maximumFractionDigits: decimals };
-  if (hass && hass.locale && hass.locale.number_format === "none") opts.useGrouping = false;
-  try {
-    return new Intl.NumberFormat(bfcLocale(hass), opts).format(value);
-  } catch (e) {
-    return Number(value).toFixed(decimals);
-  }
+  return bfcNumberFormat(hass, { minimumFractionDigits: decimals, maximumFractionDigits: decimals }).format(value);
+}
+
+/* A short number for the chart labels ("2.9K", "3,0K", "2,9 k", "2900"), as
+   the locale writes it. */
+function bfcCompact(hass, value) {
+  return bfcNumberFormat(hass, { notation: "compact", minimumSignificantDigits: 2, maximumSignificantDigits: 2 }).format(value);
 }
 
 /* A signed number: "+0.9", "-1.2" (true minus sign), "0.0". */
@@ -338,13 +430,86 @@ function bfcSigned(hass, value, decimals) {
   return s;
 }
 
-/* "just now", "N min ago", "N h ago", "N d ago", as in the original inline card. */
-function bfcRelative(lang, ms, now) {
-  const s = Math.max(0, ((now || Date.now()) - ms) / 1000);
-  if (s < 90) return bfcT(lang, "now");
-  if (s < 3600) return bfcT(lang, "rel_min", { n: Math.round(s / 60) });
-  if (s < 86400) return bfcT(lang, "rel_hour", { n: Math.round(s / 3600) });
-  return bfcT(lang, "rel_day", { n: Math.round(s / 86400) });
+/* ------------------------------------------------------------------ */
+/* Dates and time zones                                                */
+/* ------------------------------------------------------------------ */
+
+/* Time zone of the Home Assistant server: the recorder groups the days in it. */
+function bfcServerZone(hass) {
+  return (hass && hass.config && hass.config.time_zone) || undefined;
+}
+
+/* Time zone for the times shown: the server, or the browser when the profile asks. */
+function bfcDisplayZone(hass) {
+  return hass && hass.locale && hass.locale.time_zone === "local" ? undefined : bfcServerZone(hass);
+}
+
+/* Wall clock minus UTC in a time zone at a moment, in ms. */
+function bfcZoneOffset(ms, zone) {
+  try {
+    const p = {};
+    const f = new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "numeric",
+      day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" });
+    for (const x of f.formatToParts(new Date(ms))) p[x.type] = x.value;
+    return Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour % 24, +p.minute, +p.second) - Math.floor(ms / 1000) * 1000;
+  } catch (e) {
+    return -new Date(ms).getTimezoneOffset() * BFC_MINUTE;
+  }
+}
+
+/* Calendar date [year, month 0-11, day] of a moment in a time zone. */
+function bfcYmd(ms, zone) {
+  const d = new Date(ms + bfcZoneOffset(ms, zone));
+  return [d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()];
+}
+
+function bfcDayKey(ms, zone) {
+  return bfcYmd(ms, zone).join("-");
+}
+
+/* The moment of midnight of a date in a time zone (day may overflow the month). */
+function bfcMidnight(y, m, d, zone) {
+  const guess = Date.UTC(y, m, d);
+  let t = guess - bfcZoneOffset(guess, zone);
+  t = guess - bfcZoneOffset(t, zone);
+  return t;
+}
+
+/* A date or time in the language and time format of the profile. */
+function bfcDate(hass, ms, opts, zone) {
+  const o = Object.assign({}, opts);
+  const tf = hass && hass.locale && hass.locale.time_format;
+  let locale = bfcLanguage(hass);
+  if (o.hour) {
+    /* like the frontend: "3:05 PM" with AM/PM, "15:05" and "03:05" without */
+    if (tf === "system") locale = undefined;
+    let ampm = tf === "12";
+    if (tf !== "12" && tf !== "24") {
+      try {
+        ampm = !!new Intl.DateTimeFormat(locale, { hour: "numeric" }).resolvedOptions().hour12;
+      } catch (e) {
+        ampm = false;
+      }
+    }
+    o.hour12 = ampm;
+    o.hour = ampm ? "numeric" : "2-digit";
+  }
+  try {
+    return new Intl.DateTimeFormat(locale, Object.assign({ timeZone: zone }, o)).format(new Date(ms));
+  } catch (e) {
+    return new Intl.DateTimeFormat(locale, o).format(new Date(ms));
+  }
+}
+
+/* "Weighed today at 14:02", "... yesterday at ...", "Weighed on 12 Dec, 14:02". */
+function bfcWhen(hass, lang, ms, now) {
+  const zone = bfcDisplayZone(hass);
+  const day = bfcDayKey(ms, zone);
+  const t = bfcYmd(now, zone);
+  const time = bfcDate(hass, ms, { hour: "numeric", minute: "2-digit" }, zone);
+  if (day === bfcDayKey(now, zone)) return bfcT(lang, "weighed_today", { time });
+  if (day === bfcDayKey(bfcMidnight(t[0], t[1], t[2], zone) - BFC_HOUR, zone)) return bfcT(lang, "weighed_yesterday", { time });
+  return bfcT(lang, "weighed_on", { date: bfcDate(hass, ms, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }, zone) });
 }
 
 /* ------------------------------------------------------------------ */
@@ -392,11 +557,24 @@ function bfcWaterPercent(raw, unit, total, totalUnit) {
   return totalKg > 0 ? kg / totalKg * 100 : null;
 }
 
+/* kcal per unit of an energy sensor, or null when the unit is not a calorie. */
+function bfcKcalFactor(unit) {
+  const u = String(unit || "").trim();
+  if (BFC_KCAL[u]) return BFC_KCAL[u];
+  const l = u.toLowerCase();
+  return l === "kcal" || l === "kilocalories" ? 1 : null;
+}
+
 /* Index of the WHO category of a BMI value. */
 function bfcBmiZone(value) {
   let n = 0;
   for (const b of BFC_BMI_BOUNDS) if (value >= b) n++;
   return n;
+}
+
+/* Colour of a body score (0-100): orange below 50, yellow-green up to 75, green above. */
+function bfcScoreColor(value) {
+  return BFC_SCORE_COLORS[value < 50 ? 0 : value <= 75 ? 1 : 2];
 }
 
 /* ------------------------------------------------------------------ */
@@ -416,8 +594,9 @@ function bfcMatches(text, kind) {
   return k.words.some((w) => text.indexOf(w) >= 0) && !k.not.some((w) => text.indexOf(w) >= 0);
 }
 
-/* Is a sensor of this kind possible with this unit and device class? */
-function bfcUnitFits(kind, unit, deviceClass) {
+/* Is a sensor of this kind possible with this unit, device class, state class
+   and state? */
+function bfcUnitFits(kind, unit, deviceClass, stateClass, state) {
   const u = String(unit || "").trim();
   const mass = !!bfcMassFactor(u);
   if (kind === "last") return deviceClass === "timestamp";
@@ -425,6 +604,14 @@ function bfcUnitFits(kind, unit, deviceClass) {
   if (kind === "weight") return mass;
   if (kind === "muscle" || kind === "fat" || kind === "bone") return mass || u === "%";
   if (kind === "water") return mass || u === "%" || u.toLowerCase() === "l";
+  if (kind === "energy") {
+    return !!bfcKcalFactor(u) && (stateClass === "total_increasing" || stateClass === "total") && bfcNumber(state) !== null;
+  }
+  if (kind === "bmr") {
+    const l = u.toLowerCase().replace(/\s/g, "");
+    return (l === "" || l === "kcal" || l === "kcal/day" || l === "kcal/d" || l === "kcal/24h") && bfcNumber(state) !== null;
+  }
+  if (kind === "body_score") return !mass;
   return true;
 }
 
@@ -435,10 +622,12 @@ function bfcSensors(hass) {
     if (id.indexOf("sensor.") !== 0) continue;
     const reg = (hass.entities && hass.entities[id]) || {};
     if (reg.hidden || reg.entity_category === "config") continue;
-    const attrs = hass.states[id].attributes || {};
+    const st = hass.states[id];
+    const attrs = st.attributes || {};
     out.push({
       id, text: bfcText(hass, id), device: reg.device_id || null, platform: reg.platform || "",
-      key: reg.translation_key || "", unit: attrs.unit_of_measurement || "", dc: attrs.device_class || ""
+      key: reg.translation_key || "", unit: attrs.unit_of_measurement || "", dc: attrs.device_class || "",
+      sc: attrs.state_class || "", state: st.state, updated: Date.parse(st.last_updated || st.last_changed || "") || 0
     });
   }
   return out;
@@ -446,7 +635,7 @@ function bfcSensors(hass) {
 
 /* Score of a sensor for a kind, or -1 when it does not fit. */
 function bfcScore(kind, s) {
-  if (!bfcUnitFits(kind, s.unit, s.dc)) return -1;
+  if (!bfcUnitFits(kind, s.unit, s.dc, s.sc, s.state)) return -1;
   const byKey = BFC_KINDS[kind].keys.indexOf(s.key) >= 0;
   if (!byKey && !bfcMatches(s.text, kind)) return -1;
   let score = byKey ? 4 : 2;
@@ -458,20 +647,27 @@ function bfcScore(kind, s) {
 
 /* The sensors of a person on the scale: the weight sensor (configured, or the
    one whose device has the most body composition sensors; Bodymiscale first),
-   then muscle, fat, bone, water, BMI, metabolic age and the time of the last
-   measurement on the same device. */
+   then muscle, fat, bone, water, BMI, metabolic age, body score, basal
+   metabolism and the time of the last measurement on the same device; the
+   total calories burned on any device (the most recently updated wins). */
 function bfcDiscover(hass, weightId) {
   const out = { weight: null };
-  for (const k of BFC_COMPANIONS) out[k] = null;
+  for (const k of BFC_FOUND) out[k] = null;
   const sensors = bfcSensors(hass);
   if (!sensors.length) return out;
+  let energy = null, energyScore = 0;
+  for (const s of sensors) {
+    const sc = bfcScore("energy", s);
+    if (sc > energyScore || (sc > 0 && sc === energyScore && s.updated > energy.updated)) { energy = s; energyScore = sc; }
+  }
+  out.energy = energy ? energy.id : null;
   const companions = (device, weight) => {
     const found = {};
     if (!device) return found;
     const used = { [weight]: 1 };
     const mine = sensors.filter((s) => s.device === device);
     /* most specific kinds first; every sensor serves one kind */
-    for (const kind of ["last", "metabolic_age", "bmi", "water", "bone", "fat", "muscle"]) {
+    for (const kind of ["last", "body_score", "bmr", "metabolic_age", "bmi", "water", "bone", "fat", "muscle"]) {
       let best = null, bestScore = 0;
       for (const s of mine) {
         if (used[s.id]) continue;
@@ -504,6 +700,26 @@ function bfcDiscover(hass, weightId) {
   return out;
 }
 
+/* Name of the person of a Bodymiscale weight sensor: the friendly name of the
+   bodymiscale.* entity on the same device, or whose object id starts the one
+   of the weight sensor (bodymiscale.alex and sensor.alex_weight). */
+function bfcPersonName(hass, weightId) {
+  if (!hass || !hass.states || !weightId) return null;
+  const reg = hass.entities || {};
+  const device = (reg[weightId] || {}).device_id;
+  const object = String(weightId).split(".").slice(1).join(".");
+  let byName = null;
+  for (const id of Object.keys(hass.states).sort()) {
+    if (id.indexOf("bodymiscale.") !== 0) continue;
+    const st = hass.states[id];
+    const name = (st.attributes && st.attributes.friendly_name) || null;
+    if (!name) continue;
+    if (device && (reg[id] || {}).device_id === device) return String(name);
+    if (!byName && object.indexOf(id.slice(12) + "_") === 0) byName = String(name);
+  }
+  return byName;
+}
+
 /* Options of earlier versions renamed, dropped options removed. */
 function bfcRename(config) {
   const out = Object.assign({}, config || {});
@@ -523,7 +739,7 @@ function bfcResolve(config, hass) {
   const c = Object.assign({}, BFC_DEFAULTS, bfcRename(config));
   const found = bfcDiscover(hass, c.weight_entity);
   if (!c.weight_entity) c.weight_entity = found.weight;
-  for (const k of BFC_COMPANIONS) {
+  for (const k of BFC_FOUND) {
     const key = k + "_entity";
     if (!c[key]) c[key] = found[k] || null;
   }
@@ -531,12 +747,14 @@ function bfcResolve(config, hass) {
   c.decimals = isFinite(dec) ? Math.min(3, Math.max(0, dec)) : BFC_DEFAULTS.decimals;
   const days = Math.round(Number(c.change_days));
   c.change_days = isFinite(days) && days >= 1 ? Math.min(365, days) : BFC_DEFAULTS.change_days;
-  for (const k of ["show_change", "show_details", "show_bmi"]) c[k] = c[k] !== false;
+  const ed = Math.round(Number(c.energy_days));
+  c.energy_days = isFinite(ed) ? Math.min(14, Math.max(3, ed)) : BFC_DEFAULTS.energy_days;
+  for (const k of ["show_change", "show_details", "show_bmi", "show_body_score", "show_energy"]) c[k] = c[k] !== false;
   return c;
 }
 
 /* ------------------------------------------------------------------ */
-/* Weight change from the long-term statistics                         */
+/* Long-term statistics: weight change and energy of every day         */
 /* ------------------------------------------------------------------ */
 
 function bfcMs(t) {
@@ -576,19 +794,80 @@ function bfcChangeRequest(weightId, unit, days, now) {
   return { msg, target };
 }
 
+/* The WebSocket message for the daily change of a cumulative calories sensor
+   over the last "days" days, today included, with the midnight of every day in
+   the time zone of the server (the one the recorder uses for the days). */
+function bfcEnergyRequest(energyId, days, now, zone) {
+  const t = bfcYmd(now, zone);
+  const slots = [];
+  for (let k = days - 1; k >= 0; k--) {
+    const ms = bfcMidnight(t[0], t[1], t[2] - k, zone);
+    slots.push({ key: bfcDayKey(ms, zone), ms, today: k === 0 });
+  }
+  const msg = {
+    type: "recorder/statistics_during_period",
+    start_time: new Date(slots[0].ms).toISOString(),
+    end_time: new Date(now + BFC_HOUR).toISOString(),
+    statistic_ids: [energyId],
+    period: "day",
+    types: ["change"]
+  };
+  return { msg, slots };
+}
+
+/* kcal of every day from the daily statistics (null for a day without data);
+   today is the partial day so far. */
+function bfcEnergyDays(rows, slots, zone, unit) {
+  const f = bfcKcalFactor(unit) || 1;
+  const byDay = {};
+  for (const r of rows || []) {
+    const start = bfcMs(r.start);
+    const v = bfcNumber(r.change);
+    if (start === null || v === null) continue;
+    const key = bfcDayKey(start + BFC_HOUR, zone);
+    byDay[key] = (byDay[key] || 0) + v;
+  }
+  return slots.map((s) => ({ key: s.key, ms: s.ms, today: s.today, kcal: s.key in byDay ? Math.max(0, byDay[s.key] * f) : null }));
+}
+
+/* Average of the complete days (today left out), or null. */
+function bfcEnergyAverage(days) {
+  const v = (days || []).filter((d) => !d.today && d.kcal !== null).map((d) => d.kcal);
+  return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
+}
+
+/* The common scale of the flames: from 1200 kcal (lower when a day or the basal
+   metabolism is lower, rounded down to 100) to 4000 kcal (higher when a day is
+   higher, rounded up to 500). */
+function bfcEnergyScale(days, bmr) {
+  const v = (days || []).filter((d) => d.kcal !== null).map((d) => d.kcal);
+  const low = v.concat(bmr > 0 ? [bmr] : []);
+  const lo = Math.max(0, Math.min(1200, Math.floor(Math.min.apply(null, low.concat([1200])) / 100) * 100));
+  const hi = Math.max(4000, Math.ceil(Math.max.apply(null, v.concat([0])) / 500) * 500);
+  return { lo, hi };
+}
+
+/* Fraction of the flame height for a number of kcal (0 at the bottom). */
+function bfcEnergyLevel(kcal, scale) {
+  return Math.max(0, Math.min(1, (kcal - scale.lo) / (scale.hi - scale.lo)));
+}
+
 /* ------------------------------------------------------------------ */
 /* Model                                                               */
 /* ------------------------------------------------------------------ */
 
 /* Everything the card shows, from the states and the resolved configuration.
-   "change" is the past weight from the statistics (null when unknown). */
+   "pastWeight" comes from the statistics (null when unknown). Sensors without
+   a value give null: their rows are hidden. */
 function bfcModel(hass, c, pastWeight, now) {
   const lang = bfcLang(hass);
   const rawUnit = bfcUnit(hass, c.weight_entity);
   const unit = bfcWeightUnit(rawUnit);
   const rawTotal = bfcNum(hass, c.weight_entity);
   const total = rawTotal === null ? null : bfcConvert(rawTotal, rawUnit, unit);
-  const m = { lang, unit, decimals: c.decimals, total, parts: [], delta: null, water: null, age: null, bmi: null, lastMs: null };
+  const title = c.title != null && c.title !== "" ? String(c.title) : bfcPersonName(hass, c.weight_entity) || bfcT(lang, "default_title");
+  const m = { lang, title, unit, decimals: c.decimals, total, parts: [], delta: null, water: null, age: null, bmi: null,
+    score: null, bmr: null, lastMs: null };
   let used = 0;
   for (const p of BFC_PARTS) {
     const id = c[p.key + "_entity"];
@@ -614,14 +893,19 @@ function bfcModel(hass, c, pastWeight, now) {
     }
     else if (total !== null && pastWeight !== null && pastWeight !== undefined) m.delta = total - pastWeight;
   }
+  const value = (id) => (id ? bfcNum(hass, id) : null);
   if (c.show_details) {
-    if (c.water_entity) m.water = { entity: c.water_entity, value: bfcWaterPercent(bfcNum(hass, c.water_entity), bfcUnit(hass, c.water_entity), total, unit) };
-    if (c.metabolic_age_entity) m.age = { entity: c.metabolic_age_entity, value: bfcNum(hass, c.metabolic_age_entity) };
+    const w = c.water_entity ? bfcWaterPercent(value(c.water_entity), bfcUnit(hass, c.water_entity), total, unit) : null;
+    if (w !== null) m.water = { entity: c.water_entity, value: w };
+    const a = value(c.metabolic_age_entity);
+    if (a !== null) m.age = { entity: c.metabolic_age_entity, value: a };
   }
-  if (c.show_bmi && c.bmi_entity) {
-    const v = bfcNum(hass, c.bmi_entity);
-    m.bmi = { entity: c.bmi_entity, value: v, zone: v === null ? null : bfcBmiZone(v) };
-  }
+  const bmi = c.show_bmi ? value(c.bmi_entity) : null;
+  if (bmi !== null) m.bmi = { entity: c.bmi_entity, value: bmi, zone: bfcBmiZone(bmi) };
+  const score = c.show_body_score ? value(c.body_score_entity) : null;
+  if (score !== null) m.score = { entity: c.body_score_entity, value: Math.max(0, Math.min(100, score)) };
+  const bmr = c.show_energy ? value(c.bmr_entity) : null;
+  if (bmr !== null && bmr > 0) m.bmr = { entity: c.bmr_entity, value: bmr };
   const last = bfcState(hass, c.last_entity);
   if (last && last.state && last.state !== "unknown" && last.state !== "unavailable") {
     const ms = Date.parse(last.state);
@@ -634,77 +918,33 @@ function bfcModel(hass, c, pastWeight, now) {
 /* Drawing                                                             */
 /* ------------------------------------------------------------------ */
 
-/* Scale and position of a silhouette with bounding box [x, y, w, h]. */
-function bfcFit(box) {
-  const g = BFC_GEO;
-  const bw = Math.max(box[2], 1e-6), bh = Math.max(box[3], 1e-6);
-  const s = Math.min(g.maxW / bw, g.maxH / bh);
-  return { s, tx: g.cx - s * (box[0] + bw / 2), ty: g.bottom - s * (box[1] + bh), top: g.bottom - s * bh, bottom: g.bottom };
+/* viewBox of a silhouette with bounding box [x, y, w, h], with a small margin. */
+function bfcFigureBox(box) {
+  const pad = Math.max(box[2], box[3]) * 0.02;
+  return [box[0] - pad, box[1] - pad, box[2] + 2 * pad, box[3] + 2 * pad];
 }
 
-/* Vertical positions of the callouts: "items" have a side (right) and a wanted
-   centre (y); boxes on the same side do not overlap and stay in the drawing. */
-function bfcLayout(items) {
-  const g = BFC_GEO, min = 2, max = 198 - g.boxH, step = g.boxH + g.gap;
-  for (const right of [true, false]) {
-    const side = items.filter((it) => it.right === right).sort((a, b) => a.y - b.y);
-    for (const it of side) it.top = Math.max(min, Math.min(max, it.y - g.boxH / 2));
-    for (let i = 1; i < side.length; i++) side[i].top = Math.max(side[i].top, side[i - 1].top + step);
-    for (let i = side.length - 1; i >= 0; i--) {
-      const limit = i === side.length - 1 ? max : side[i + 1].top - step;
-      side[i].top = Math.max(min, Math.min(side[i].top, limit));
-    }
-  }
-  return items;
-}
-
-/* The SVG of the figure: the silhouette as clip path, the bands of the parts
-   from the bottom up, one callout per band, alternately on the right and on the
-   left. "span(y)" gives the leftmost and rightmost x of the silhouette at height
-   y: the dot sits on the silhouette, and a callout moves to the other side when
-   the body is only there (a raised hand). Without it the dot is at 150 +/- 10. */
-function bfcFigureSvg(hass, m, fig, fit, span) {
-  const g = BFC_GEO;
-  const transform = "translate(" + fit.tx.toFixed(2) + " " + fit.ty.toFixed(2) + ") scale(" + fit.s.toFixed(5) + ")";
-  const height = fit.bottom - fit.top;
-  let fills = "", yBot = fit.bottom;
-  const items = [];
+/* The SVG content of the figure: the silhouette as clip path and the bands of
+   the parts from the bottom up, each one a button that opens its sensor. */
+function bfcFigureSvg(hass, m, fig) {
+  const b = fig.box, v = bfcFigureBox(b);
+  const n = (x) => +x.toFixed(3);
+  const overlap = b[3] * 0.0015;
+  let bands = "", yBot = b[1] + b[3];
   for (const p of m.parts) {
     if (!(p.frac > 0)) continue;
-    const hh = height * Math.min(1, p.frac);
+    const hh = b[3] * Math.min(1, p.frac);
     const yTop = yBot - hh;
-    fills += '<rect x="' + g.fillX + '" y="' + yTop.toFixed(1) + '" width="' + g.fillW + '" height="' + (hh + 0.6).toFixed(1) +
-      '" fill="' + bfcEsc(p.color) + '"/>';
-    const y = Math.max(16, Math.min(184, (yTop + yBot) / 2));
-    const sp = span ? span(y) : null;
-    let right = items.length % 2 === 0;
-    if (sp && right && sp[1] < g.cx - 12) right = false;
-    else if (sp && !right && sp[0] > g.cx + 12) right = true;
-    items.push({ part: p, y, right, span: sp });
+    const label = p.name + " " + bfcFormat(hass, p.mass, m.decimals) + " " + m.unit;
+    bands += '<rect class="fband" data-part="' + p.key + '" data-entity="' + bfcEsc(p.entity) + '" tabindex="0" role="button" aria-label="' + bfcEsc(label) +
+      '" x="' + n(v[0]) + '" y="' + n(yTop) + '" width="' + n(v[2]) + '" height="' + n(hh + overlap) + '" fill="' + bfcEsc(p.color) + '"/>';
     yBot = yTop;
   }
-  bfcLayout(items);
-  let callouts = "";
-  for (const it of items) {
-    const p = it.part, right = it.right;
-    const bx = right ? 300 - 4 - g.boxW : 4, by = it.top;
-    const sp = it.span, inset = sp ? Math.min(5, (sp[1] - sp[0]) / 2) : 0;
-    const dotX = sp ? (right ? sp[1] - inset : sp[0] + inset) : g.cx + (right ? 10 : -10);
-    const lineEnd = right ? bx : bx + g.boxW;
-    const col = bfcEsc(p.color);
-    callouts += '<g class="callout" data-entity="' + bfcEsc(p.entity) + '">' +
-      '<circle cx="' + dotX.toFixed(1) + '" cy="' + it.y.toFixed(1) + '" r="3.2" fill="' + col + '"/>' +
-      '<line x1="' + dotX.toFixed(1) + '" y1="' + it.y.toFixed(1) + '" x2="' + lineEnd + '" y2="' + (by + g.boxH / 2).toFixed(1) +
-      '" stroke="' + col + '" stroke-width="1.6"/>' +
-      '<rect x="' + bx + '" y="' + by.toFixed(1) + '" width="' + g.boxW + '" height="' + g.boxH +
-      '" rx="9" class="cbox" stroke="' + col + '" stroke-width="1.6"/>' +
-      '<text x="' + (bx + g.boxW / 2) + '" y="' + (by + 14).toFixed(1) + '" text-anchor="middle" class="bname">' + bfcEsc(p.name) + "</text>" +
-      '<text x="' + (bx + g.boxW / 2) + '" y="' + (by + 28.5).toFixed(1) + '" text-anchor="middle" class="bval">' +
-      bfcEsc(bfcFormat(hass, p.mass, m.decimals) + " " + m.unit + " " + BFC_DOT + " ") +
-      '<tspan class="bpct">' + bfcEsc(bfcFormat(hass, Math.round(p.frac * 100), 0) + "%") + "</tspan></text></g>";
-  }
-  return '<defs><clipPath id="bfc-clip"><path d="' + fig.path + '" clip-rule="' + (fig.rule || "nonzero") + '" transform="' + transform + '"/></clipPath></defs>' +
-    '<g clip-path="url(#bfc-clip)"><rect x="' + g.fillX + '" y="0" width="' + g.fillW + '" height="200" class="empty-fill"/>' + fills + "</g>" + callouts;
+  return '<defs><clipPath id="bfc-clip"><path d="' + fig.path + '" clip-rule="' + (fig.rule || "nonzero") + '"/></clipPath>' +
+    '<linearGradient id="bfc-shade" x1="0" x2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.16"/>' +
+    '<stop offset="0.6" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0.08"/></linearGradient></defs>' +
+    '<g clip-path="url(#bfc-clip)"><rect class="empty-fill" x="' + n(v[0]) + '" y="' + n(v[1]) + '" width="' + n(v[2]) + '" height="' + n(v[3]) + '"/>' +
+    bands + '<rect class="shade" x="' + n(v[0]) + '" y="' + n(v[1]) + '" width="' + n(v[2]) + '" height="' + n(v[3]) + '" fill="url(#bfc-shade)"/></g>';
 }
 
 /* Text alternative of the figure for screen readers. */
@@ -712,6 +952,119 @@ function bfcFigureLabel(hass, m) {
   const parts = m.parts.filter((p) => p.mass !== null)
     .map((p) => p.name + " " + bfcFormat(hass, p.mass, m.decimals) + " " + m.unit + " (" + Math.round(p.frac * 100) + "%)");
   return bfcT(m.lang, "figure_label", { parts: parts.join(", ") || "--" });
+}
+
+/* The body score ring (0-100). */
+function bfcRingSvg(hass, value) {
+  const size = 54, stroke = 5, r = (size - stroke) / 2, c = 2 * Math.PI * r, h = size / 2;
+  return '<svg viewBox="0 0 ' + size + " " + size + '" aria-hidden="true"><circle class="rtrack" cx="' + h + '" cy="' + h + '" r="' + r +
+    '" fill="none" stroke-width="' + stroke + '"/><circle cx="' + h + '" cy="' + h + '" r="' + r + '" fill="none" stroke="' + bfcScoreColor(value) +
+    '" stroke-width="' + stroke + '" stroke-linecap="round" stroke-dasharray="' + (c * value / 100).toFixed(2) + " " + c.toFixed(2) +
+    '" transform="rotate(-90 ' + h + " " + h + ')"/><text class="sv" x="' + h + '" y="' + (h + 5.5) + '" text-anchor="middle">' +
+    bfcEsc(bfcFormat(hass, Math.round(value), 0)) + "</text></svg>";
+}
+
+/* Width of a text in the chart, estimated from its length (no layout needed). */
+function bfcTextWidth(text, size) {
+  return String(text).length * size * 0.56;
+}
+
+/* A text shortened with an ellipsis to fit a width. */
+function bfcShorten(text, size, width) {
+  let s = String(text);
+  if (bfcTextWidth(s, size) <= width) return s;
+  while (s.length > 1 && bfcTextWidth(s + BFC_ELLIPSIS, size) > width) s = s.slice(0, -1);
+  return s + BFC_ELLIPSIS;
+}
+
+/* Every how many days a label fits: 1, 2, 3... */
+function bfcLabelStep(texts, size, slot) {
+  const w = Math.max.apply(null, texts.map((t) => bfcTextWidth(t, size)).concat([0]));
+  return Math.max(1, Math.ceil((w + 4) / slot));
+}
+
+/* The flame chart: one flame per day filled from the bottom in proportion to
+   the kcal of the day (light amber up to the basal metabolism, the gradient of
+   the activity above it), the dashed line of the basal metabolism, the value
+   above every flame and the day below it. Labels that do not fit are thinned
+   out (today and the highest day always stay) or shortened. Returns the SVG
+   and the tooltip text of every day. */
+function bfcEnergySvg(hass, lang, days, bmr, ids) {
+  const W = 398, right = bmr ? 48 : 4, n = days.length, slot = (W - right) / n;
+  const fb = BFC_FLAME_BOX, fs = Math.min(3.4, slot * 0.92 / fb.width);
+  const fh = (fb.bottom - fb.top) * fs, top = 20, base = top + fh, H = base + 22;
+  const scale = bfcEnergyScale(days, bmr ? bmr.value : 0);
+  const Y = (v) => base - fh * bfcEnergyLevel(v, scale);
+  const num = (x) => +x.toFixed(2);
+  const values = days.map((d) => d.kcal);
+  const max = Math.max.apply(null, values.filter((v) => v !== null).concat([0]));
+  const hot = values.indexOf(max);
+  const vText = days.map((d) => (d.kcal === null ? "" : bfcCompact(hass, d.kcal)));
+  let dText = days.map((d) => (d.today ? bfcT(lang, "energy_today") : bfcDate(hass, d.ms, { weekday: "short", day: "numeric" }, bfcServerZone(hass))));
+  let dStep = bfcLabelStep(dText, 10, slot);
+  if (dStep > 2) {
+    dText = days.map((d) => (d.today ? bfcT(lang, "energy_today") : bfcDate(hass, d.ms, { day: "numeric" }, bfcServerZone(hass))));
+    dStep = bfcLabelStep(dText, 10, slot);
+  }
+  /* 14 days: one day out of two at most */
+  if (n > 10) dStep = Math.max(2, dStep);
+  const vStep = bfcLabelStep(vText, 10.5, slot);
+  const shown = (i, step) => (n - 1 - i) % step === 0;
+  const tips = [];
+  const ent = bfcEsc(ids.energy);
+  let g = '<defs><linearGradient id="bfc-fg" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="' + BFC_ENERGY.low +
+    '"/><stop offset="0.55" stop-color="' + BFC_ENERGY.mid + '"/><stop offset="1" stop-color="' + BFC_ENERGY.high + '"/></linearGradient></defs>';
+  days.forEach((d, i) => {
+    const cx = slot * i + slot / 2, ox = cx - fb.cx * fs, oy = base - fb.bottom * fs;
+    const tf = 'translate(' + num(ox) + " " + num(oy) + ") scale(" + num(fs) + ")";
+    const date = bfcDate(hass, d.ms, { weekday: "short", day: "numeric", month: "long" }, bfcServerZone(hass));
+    let tip = date;
+    if (d.kcal !== null) {
+      const kcal = bfcFormat(hass, d.kcal, 0);
+      tip = bmr && d.kcal > bmr.value
+        ? bfcT(lang, "energy_tip_active", { date, kcal, active: bfcFormat(hass, d.kcal - bmr.value, 0) })
+        : bfcT(lang, "energy_tip", { date, kcal });
+    }
+    tips.push(tip);
+    const op = d.today ? ' opacity="0.5"' : "";
+    g += '<g class="flame' + (d.today ? " today" : "") + '" data-entity="' + ent + '" data-i="' + i + '" tabindex="0" role="button" aria-label="' + bfcEsc(tip) + '">' +
+      '<rect class="fhit" x="' + num(cx - slot / 2) + '" y="0" width="' + num(slot) + '" height="' + num(H) + '" fill="transparent"/>' +
+      '<clipPath id="bfc-f' + i + '"><path d="' + BFC_FLAME + '" transform="' + tf + '"/></clipPath>' +
+      '<path class="ftrack" d="' + BFC_FLAME + '" transform="' + tf + '"/>';
+    if (d.kcal !== null) {
+      const x = num(cx - slot / 2), w = num(slot);
+      g += '<g clip-path="url(#bfc-f' + i + ')"' + op + '><rect x="' + x + '" y="' + num(Y(d.kcal)) + '" width="' + w + '" height="' + num(base - Y(d.kcal) + 2) +
+        '" fill="url(#bfc-fg)"/>';
+      if (bmr) {
+        const yr = Y(Math.min(bmr.value, d.kcal));
+        g += '<rect x="' + x + '" y="' + num(yr) + '" width="' + w + '" height="' + num(base - yr + 2) + '" fill="' + BFC_ENERGY.rest + '"/>';
+      }
+      g += "</g>";
+    }
+    if (d.today) {
+      g += '<path class="foutline" d="' + BFC_FLAME + '" transform="' + tf + '" fill="none" stroke="' + BFC_ENERGY.today +
+        '" stroke-width="' + num(1.4 / fs) + '" stroke-dasharray="' + num(3 / fs) + " " + num(2 / fs) + '"/>';
+    }
+    const isHot = i === hot && max > 0;
+    const nearHot = hot >= 0 && i !== hot && Math.abs(i - hot) < vStep;
+    if (vText[i] && ((shown(i, vStep) && !nearHot) || isHot)) {
+      g += '<text class="fval' + (isHot ? " hot" : "") + '" x="' + num(cx) + '" y="' + num(top - 6) + '" text-anchor="middle">' + bfcEsc(vText[i]) + "</text>";
+    }
+    if (d.today || shown(i, dStep)) {
+      g += '<text class="fday' + (d.today ? " today" : "") + '" x="' + num(cx) + '" y="' + num(H - 6) + '" text-anchor="middle">' + bfcEsc(dText[i]) + "</text>";
+    }
+    g += "</g>";
+  });
+  if (bmr) {
+    const y = Y(bmr.value), label = bfcT(lang, "energy_bmr"), value = bfcFormat(hass, bmr.value, 0);
+    const title = bfcT(lang, "energy_bmr_title", { value });
+    g += '<line class="bmrline" x1="4" x2="' + num(W - right) + '" y1="' + num(y) + '" y2="' + num(y) + '"/>' +
+      '<g class="bmr" data-entity="' + bfcEsc(ids.bmr) + '" tabindex="0" role="button" aria-label="' + bfcEsc(title) + '"><title>' + bfcEsc(title) + "</title>" +
+      '<rect x="' + num(W - right) + '" y="' + num(y - 12) + '" width="' + right + '" height="26" fill="transparent"/>' +
+      '<text class="bmrlab t" x="' + (W - 2) + '" y="' + num(y - 2) + '" text-anchor="end">' + bfcEsc(bfcShorten(label, 9.5, right - 4)) + "</text>" +
+      '<text class="bmrlab" x="' + (W - 2) + '" y="' + num(y + 10) + '" text-anchor="end">' + bfcEsc(bfcShorten(value, 9.5, right - 4)) + "</text></g>";
+  }
+  return { svg: '<svg viewBox="0 0 ' + W + " " + num(H) + '" xmlns="' + BFC_SVGNS + '">' + g + "</svg>", tips, scale };
 }
 
 /* ------------------------------------------------------------------ */
@@ -936,46 +1289,101 @@ async function bfcIconPath(icon) {
 /* Card                                                                */
 /* ------------------------------------------------------------------ */
 
-/* The look of the original inline card; .empty, .cbox, focus rings and [hidden]
-   are additions. */
+/* Labels give way (ellipsis, full text in the tooltip), values never do. */
 const BFC_STYLE = `
-ha-card{padding:12px 16px 14px}
-.head{display:flex;align-items:center;gap:8px;padding:2px 0 8px}
-.hicon{color:var(--primary-color);--mdc-icon-size:20px}
+ha-card{display:block;padding:12px 16px 14px;container-type:inline-size;position:relative;font-family:var(--ha-font-family-body, Roboto, sans-serif);color:var(--primary-text-color)}
+.head{display:flex;align-items:center;gap:12px;padding:2px 0 4px}
+.hicon{flex:none;width:40px;height:40px;border-radius:50%;display:flex;align-items:center;justify-content:center;--mdc-icon-size:24px}
 .ht{flex:1;min-width:0}
-.htitle{font-size:16px;font-weight:500;color:var(--primary-text-color);line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.hsub{font-size:11.5px;color:var(--secondary-text-color);line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.hright{display:flex;flex-direction:column;align-items:flex-end;gap:1px}
-.htot{font-size:18px;font-weight:600;color:var(--primary-text-color);white-space:nowrap;cursor:pointer}
-.htot .u{font-size:12px;font-weight:400;color:var(--secondary-text-color);margin-left:2px}
-.hdelta{display:flex;align-items:center;gap:2px;font-size:11.5px;font-weight:600;white-space:nowrap;cursor:pointer}
-.hdelta ha-icon{--mdc-icon-size:14px}
-.fig{cursor:pointer;border-radius:12px}
-.fig svg{display:block;width:100%;max-width:340px;height:auto;margin:0 auto}
-.bname{font:600 11px var(--ha-font-family-body, Roboto, sans-serif);fill:var(--secondary-text-color)}
-.bval{font:400 12.5px var(--ha-font-family-body, Roboto, sans-serif);fill:var(--primary-text-color)}
-.bpct{font-weight:700}
-.cbox{fill:var(--secondary-background-color, rgba(127,127,127,0.12))}
+.htitle{font-size:16px;font-weight:500;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hsub{display:flex;align-items:center;gap:4px;width:fit-content;max-width:100%;font-size:12px;line-height:1.4;color:var(--secondary-text-color);cursor:pointer;border-radius:4px}
+.hsub ha-icon{flex:none;--mdc-icon-size:14px}
+.hsub span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.score{flex:none;display:flex;flex-direction:column;align-items:center;gap:1px;max-width:96px;cursor:pointer;border-radius:8px}
+.score svg{display:block;width:54px;height:54px}
+.rtrack{stroke:color-mix(in srgb, var(--primary-text-color) 8%, transparent)}
+.sv{font-size:16px;font-weight:500;fill:var(--primary-text-color)}
+.slab{max-width:100%;font-size:11px;color:var(--secondary-text-color);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hero{display:flex;align-items:center;gap:16px;margin:8px 0 12px}
+.fig{flex:0 0 36%;max-width:170px;display:flex;justify-content:center}
+.fig svg{display:block;width:100%;height:auto;max-height:240px}
+.fband{cursor:pointer;outline:none}
+.fband:focus-visible{filter:brightness(1.25)}
+.shade{pointer-events:none}
 .empty-fill{fill:color-mix(in srgb, var(--disabled-text-color, #888) 22%, transparent)}
-.xrow{display:flex;gap:8px;margin-top:10px}
-.xit{flex:1;min-width:0;display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:12px;background:color-mix(in srgb, var(--primary-text-color) 6%, transparent);cursor:pointer}
-.xit ha-icon{--mdc-icon-size:17px}
-.xit.water ha-icon{color:var(--cyan-color, #00bcd4)}
-.xit.age ha-icon{color:var(--purple-color, #9c27b0)}
-.xlab{font-size:12px;color:var(--secondary-text-color);flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.xval{font-size:13px;font-weight:600;color:var(--primary-text-color);white-space:nowrap}
-.bmi{margin-top:10px;padding-top:10px;border-top:1px solid var(--divider-color);display:flex;align-items:center;gap:10px;cursor:pointer}
-.bmilab{font-size:12px;color:var(--secondary-text-color);letter-spacing:.5px;text-transform:uppercase}
-.bmival{font-size:17px;font-weight:600;color:var(--primary-text-color);white-space:nowrap}
-.bmicat{font-size:12px;font-weight:600;white-space:nowrap}
-.bars{display:flex;align-items:flex-end;gap:3px;flex:1;justify-content:flex-end;height:32px}
-.bar{width:9px;border-radius:2px}
+.heroR{flex:1;min-width:0}
+.wlab{font-size:12px;font-weight:500;letter-spacing:.06em;text-transform:uppercase;color:var(--secondary-text-color);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.weight{width:fit-content;font-size:42px;font-weight:400;line-height:48px;letter-spacing:-1px;white-space:nowrap;cursor:pointer;border-radius:8px}
+.weight .u{font-size:17px;letter-spacing:0;margin-left:4px;color:var(--secondary-text-color)}
+.chip{display:inline-flex;align-items:center;max-width:100%;box-sizing:border-box;margin:4px 0 8px;padding:2px 9px;border-radius:10px;font-size:11.5px;font-weight:500;line-height:18px;background:color-mix(in srgb, var(--primary-text-color) 6%, transparent);cursor:pointer}
+.chip ha-icon{flex:none;margin-right:4px;--mdc-icon-size:14px}
+.chip .cvl{flex:none;white-space:pre}
+.chip .ctx{min-width:0;white-space:pre;overflow:hidden;text-overflow:ellipsis}
+.comp{margin-bottom:10px}
+.crow{display:flex;align-items:center;gap:8px;padding:3px 0;border-top:1px solid var(--divider-color);cursor:pointer}
+.crow:first-child{border-top:0}
+.crow i{flex:none;width:10px;height:10px;border-radius:3px}
+.cn{flex:1;min-width:0;font-size:13px;color:var(--secondary-text-color);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cv,.xval{flex:none;font-size:14px;font-weight:700;white-space:nowrap}
+.cv small,.xval small{font-size:11px;font-weight:400;color:var(--secondary-text-color)}
+.cp{flex:none;min-width:34px;text-align:right;font-size:12px;font-weight:500;color:var(--secondary-text-color);white-space:nowrap}
+.bmi{cursor:pointer;border-radius:6px}
+.rowhead{display:flex;align-items:baseline;gap:6px;min-width:0;margin-bottom:6px}
+.rlab{flex:none;font-size:12px;font-weight:700;text-transform:uppercase;color:var(--secondary-text-color)}
+.rval{flex:none;font-size:15px;font-weight:700;white-space:nowrap}
+.rzone{flex:1;min-width:0;text-align:right;font-size:11.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bandwrap{position:relative;padding-bottom:14px}
+.band{position:relative;display:flex;height:10px;border-radius:5px}
+.seg{height:100%}
+.seg.first{border-radius:5px 0 0 5px}
+.seg.last{border-radius:0 5px 5px 0}
+.marker{position:absolute;top:-3px;width:16px;height:16px;box-sizing:border-box;border-radius:50%;border:2.5px solid var(--ha-card-background, var(--card-background-color, #fff));transform:translateX(-8px)}
+.ticks{position:absolute;left:0;right:0;top:13px;height:12px}
+.tick{position:absolute;transform:translateX(-50%);font-size:10px;line-height:12px;color:var(--secondary-text-color);white-space:nowrap}
+.xrow{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.xrow.one{grid-template-columns:1fr}
+.xit{min-width:0;display:flex;align-items:center;gap:8px;padding:9px 12px;border-radius:12px;background:color-mix(in srgb, var(--primary-text-color) 6%, transparent);cursor:pointer}
+.xit ha-icon{flex:none;--mdc-icon-size:18px}
+.xit.water ha-icon{color:var(--light-blue-color, #03a9f4)}
+.xit.age ha-icon{color:var(--purple-color, #ab47bc)}
+.xlab{flex:1;min-width:0;font-size:13px;color:var(--secondary-text-color);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.xval small{font-size:12px;font-weight:500;color:inherit}
+.energy{position:relative;margin-top:12px;padding-top:10px;border-top:1px solid var(--divider-color)}
+.ehead{display:flex;align-items:baseline;gap:8px;margin-bottom:4px}
+.etitle{flex:1;min-width:0;font-size:11px;font-weight:700;letter-spacing:.8px;text-transform:uppercase;color:var(--secondary-text-color);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.eavg{flex:none;font-size:12px;font-weight:500;color:var(--secondary-text-color);white-space:nowrap}
+.echart svg{display:block;width:100%;height:auto;font-family:inherit}
+.flame,.bmr{cursor:pointer;outline:none}
+.ftrack{fill:color-mix(in srgb, var(--primary-text-color) 8%, transparent)}
+.flame:focus-visible .ftrack,.flame:hover .ftrack{stroke:var(--primary-color);stroke-width:1.5px;vector-effect:non-scaling-stroke}
+.fval{font-size:10.5px;font-weight:500;fill:var(--primary-text-color)}
+.fval.hot{font-weight:700;fill:${BFC_ENERGY.high}}
+.fday{font-size:10px;font-weight:500;fill:var(--secondary-text-color)}
+.fday.today{fill:var(--primary-text-color)}
+.bmrline{stroke:var(--primary-text-color);stroke-opacity:.5;stroke-dasharray:4 3;stroke-width:1.1;pointer-events:none}
+.bmrlab{font-size:9.5px;fill:var(--secondary-text-color)}
+.bmrlab.t{font-weight:500}
+.bmr:focus-visible .bmrlab,.bmr:hover .bmrlab{fill:var(--primary-color)}
+.enodata{padding:12px 0 4px;text-align:center;font-size:12px;color:var(--secondary-text-color)}
+.tip{position:absolute;z-index:2;left:0;top:0;transform:translate(-50%,-100%);pointer-events:none;padding:4px 8px;border-radius:6px;font-size:11.5px;line-height:1.35;white-space:nowrap;background:var(--primary-text-color);color:var(--ha-card-background, var(--card-background-color, #fff));box-shadow:0 1px 4px rgba(0,0,0,.25)}
 [data-entity]:focus-visible{outline:2px solid var(--primary-color);outline-offset:2px}
 .empty{padding:16px;text-align:center}
-.empty .t{font-size:14px;font-weight:600;color:var(--primary-text-color);margin-bottom:4px}
+.empty .t{font-size:14px;font-weight:600;margin-bottom:4px}
 .empty .h{font-size:12px;color:var(--secondary-text-color)}
 [hidden]{display:none !important}
+@container (max-width: 360px){
+.hero{flex-direction:column;align-items:stretch;gap:8px}
+.fig{flex:none;width:46%;max-width:150px;margin:0 auto}
+}
 `;
+
+/* Height of the card in px, estimated from the sections shown. */
+function bfcHeight(c) {
+  let h = 26 + 62 + 262;
+  if (c.show_details && (c.water_entity || c.metabolic_age_entity)) h += 54;
+  if (c.show_energy && c.energy_entity) h += 23 + 178;
+  return h;
+}
 
 class BodyFigureCard extends HTMLElement {
   static getStubConfig() {
@@ -992,7 +1400,9 @@ class BodyFigureCard extends HTMLElement {
     this._layout = null;
     this._sig = null;
     this._changeKey = null;
+    this._energyKey = null;
     this._past = null;
+    this._energy = null;
     if (this._hass) this._render();
   }
 
@@ -1001,12 +1411,19 @@ class BodyFigureCard extends HTMLElement {
     this._render();
   }
 
-  getCardSize() {
-    return 6;
+  _resolved() {
+    return this._c || bfcResolve(this._config || {}, this._hass);
   }
 
+  /* Masonry view: units of 50 px. */
+  getCardSize() {
+    return Math.ceil(bfcHeight(this._resolved()) / 50);
+  }
+
+  /* Sections view: rows of 56 px with gaps of 8 px. */
   getGridOptions() {
-    return { columns: 12, min_columns: 6, rows: "auto" };
+    const rows = Math.ceil((bfcHeight(this._resolved()) + 8) / 64);
+    return { columns: 12, min_columns: 6, rows, min_rows: rows };
   }
 
   connectedCallback() {
@@ -1037,36 +1454,57 @@ class BodyFigureCard extends HTMLElement {
       }
       return;
     }
-    const layout = [bfcLocaleKey(hass), c.title, c.icon, c.weight_entity, c.change_entity, c.water_entity,
-      c.metabolic_age_entity, c.bmi_entity, c.show_change, c.show_details, c.show_bmi].join("|");
+    const layout = [bfcLocaleKey(hass), c.icon, c.muscle_color, c.weight_entity, c.change_entity, c.change_days, c.water_entity,
+      c.metabolic_age_entity, c.bmi_entity, c.body_score_entity, c.last_entity, c.energy_entity, c.bmr_entity, c.energy_days,
+      c.show_change, c.show_details, c.show_bmi, c.show_body_score, c.show_energy].join("|");
     if (layout !== this._layout) this._build(c, lang, layout);
     this._loadFigure(c);
     this._fetchChange(c);
+    this._fetchEnergy(c);
     this._update(c);
   }
 
   _build(c, lang, layout) {
     this._layout = layout;
     this._sig = null;
-    this._probe = null;
-    this._anchors = {};
+    const hass = this._hass;
     const t = (k, v) => bfcEsc(bfcT(lang, k, v));
     const btn = (entity) => 'data-entity="' + bfcEsc(entity) + '" tabindex="0" role="button"';
-    const title = c.title != null && c.title !== "" ? c.title : bfcT(lang, "default_title");
+    const color = bfcEsc(c.muscle_color || BFC_PARTS[0].color);
     const water = c.show_details && c.water_entity, age = c.show_details && c.metabolic_age_entity;
+    const [lo, hi] = BFC_BMI_SCALE;
+    const pos = (v) => ((v - lo) / (hi - lo) * 100).toFixed(2) + "%";
+    let segs = "", ticks = "";
+    const edges = [lo].concat(BFC_BMI_BOUNDS.filter((b) => b < hi), [hi]);
+    for (let i = 0; i < edges.length - 1; i++) {
+      segs += '<div class="seg' + (i === 0 ? " first" : "") + (i === edges.length - 2 ? " last" : "") + '" style="width:' +
+        ((edges[i + 1] - edges[i]) / (hi - lo) * 100).toFixed(2) + "%;background:" + BFC_BMI_ZONES[i].color + '"></div>';
+      if (i > 0) ticks += '<span class="tick" style="left:' + pos(edges[i]) + '">' + bfcEsc(bfcFormat(hass, edges[i], edges[i] % 1 ? 1 : 0)) + "</span>";
+    }
     this._root().innerHTML = `<style>${BFC_STYLE}</style><ha-card>` +
-      `<div class="head"><ha-icon class="hicon" icon="${bfcEsc(c.icon)}"></ha-icon>` +
-      `<div class="ht"><div class="htitle">${bfcEsc(title)}</div><div class="hsub" id="hsub" hidden></div></div>` +
-      `<div class="hright"><div class="htot" id="tot" ${btn(c.weight_entity)}>--</div>` +
-      `<div class="hdelta" id="delta" ${btn(c.change_entity || c.weight_entity)} title="${t("change_title", { n: c.change_days })}" hidden>` +
-      `<ha-icon id="deltaico" icon="mdi:trending-neutral"></ha-icon><span id="deltatxt"></span></div></div></div>` +
-      `<div class="fig" id="fig" ${btn(c.weight_entity)}><svg id="svg" viewBox="0 0 300 200" xmlns="${BFC_SVGNS}" role="img"></svg></div>` +
-      (water || age ? '<div class="xrow">' +
-        (water ? `<div class="xit water" ${btn(c.water_entity)}><ha-icon icon="mdi:water-percent"></ha-icon><span class="xlab">${t("water")}</span><span class="xval" id="xwater">--</span></div>` : "") +
-        (age ? `<div class="xit age" ${btn(c.metabolic_age_entity)}><ha-icon icon="mdi:calendar-account"></ha-icon><span class="xlab">${t("metabolic_age")}</span><span class="xval" id="xage">--</span></div>` : "") +
+      `<div class="head"><div class="hicon" style="background:color-mix(in srgb, ${color} 16%, transparent);color:${color}"><ha-icon icon="${bfcEsc(c.icon)}"></ha-icon></div>` +
+      `<div class="ht"><div class="htitle" id="title"></div>` +
+      (c.last_entity ? `<div class="hsub" id="hsub" ${btn(c.last_entity)} hidden><ha-icon icon="mdi:scale-bathroom"></ha-icon><span id="hsubt"></span></div>` : "") +
+      "</div>" +
+      (c.show_body_score && c.body_score_entity ? `<div class="score" id="score" ${btn(c.body_score_entity)} hidden><div id="ring"></div><span class="slab" title="${t("body_score")}">${t("body_score")}</span></div>` : "") +
+      "</div>" +
+      `<div class="hero"><div class="fig"><svg id="svg" xmlns="${BFC_SVGNS}" role="img"></svg></div><div class="heroR">` +
+      `<div class="wlab" title="${t("weight")}">${t("weight")}</div>` +
+      `<div class="weight" id="tot" ${btn(c.weight_entity)}>--</div>` +
+      (c.show_change ? `<div><div class="chip" id="delta" ${btn(c.change_entity || c.weight_entity)} title="${t("change_title", { n: c.change_days })}" hidden>` +
+        '<ha-icon id="deltaico" icon="mdi:trending-neutral"></ha-icon><span class="cvl" id="deltav"></span><span class="ctx" id="deltat"></span></div></div>' : "") +
+      '<div class="comp" id="comp"></div>' +
+      (c.show_bmi && c.bmi_entity ? `<div class="bmi" id="bmi" ${btn(c.bmi_entity)} hidden><div class="rowhead"><span class="rlab">${t("bmi")}</span>` +
+        `<span class="rval" id="bmival"></span><span class="rzone" id="bmicat"></span></div>` +
+        `<div class="bandwrap"><div class="band">${segs}<div class="marker" id="marker"></div></div><div class="ticks">${ticks}</div></div></div>` : "") +
+      "</div></div>" +
+      (water || age ? '<div class="xrow" id="xrow">' +
+        (water ? `<div class="xit water" id="xw" ${btn(c.water_entity)}><ha-icon icon="mdi:water-percent"></ha-icon><span class="xlab" title="${t("water")}">${t("water")}</span><span class="xval" id="xwater"></span></div>` : "") +
+        (age ? `<div class="xit age" id="xa" ${btn(c.metabolic_age_entity)}><ha-icon icon="mdi:cake-variant"></ha-icon><span class="xlab" title="${t("metabolic_age")}">${t("metabolic_age")}</span><span class="xval" id="xage"></span></div>` : "") +
         "</div>" : "") +
-      (c.show_bmi && c.bmi_entity ? `<div class="bmi" ${btn(c.bmi_entity)}><span class="bmilab">${t("bmi")}</span>` +
-        '<span class="bmival" id="bmival">--</span><span class="bmicat" id="bmicat"></span><div class="bars" id="bars"></div></div>' : "") +
+      (c.show_energy && c.energy_entity ? '<div class="energy" id="energy" hidden><div class="ehead">' +
+        `<span class="etitle" title="${t("energy_title", { n: c.energy_days })}">${t("energy_title", { n: c.energy_days })}</span><span class="eavg" id="eavg"></span></div>` +
+        '<div class="echart" id="echart"></div><div class="enodata" id="enodata" hidden></div><div class="tip" id="tip" role="tooltip" hidden></div></div>' : "") +
       "</ha-card>";
     const card = this._root().querySelector("ha-card");
     const open = (ev) => {
@@ -1082,6 +1520,35 @@ class BodyFigureCard extends HTMLElement {
       ev.preventDefault();
       open(ev);
     });
+    const energy = this._root().getElementById("energy");
+    if (energy) {
+      const show = (ev) => {
+        const f = ev.target && ev.target.closest ? ev.target.closest(".flame") : null;
+        if (f) this._showTip(f);
+      };
+      const hide = (ev) => {
+        const f = ev.target && ev.target.closest ? ev.target.closest(".flame") : null;
+        const to = ev.relatedTarget && ev.relatedTarget.closest ? ev.relatedTarget.closest(".flame") : null;
+        if (f && to !== f) this._root().getElementById("tip").hidden = true;
+      };
+      energy.addEventListener("pointerover", show);
+      energy.addEventListener("focusin", show);
+      energy.addEventListener("pointerout", hide);
+      energy.addEventListener("focusout", hide);
+    }
+  }
+
+  /* The tooltip of a flame, above it and inside the card. */
+  _showTip(flame) {
+    const root = this._root(), tip = root.getElementById("tip"), box = root.getElementById("energy");
+    const text = (this._tips || [])[Number(flame.getAttribute("data-i"))];
+    if (!tip || !box || !text) return;
+    tip.textContent = text;
+    tip.hidden = false;
+    const b = box.getBoundingClientRect(), f = flame.getBoundingClientRect(), w = tip.offsetWidth;
+    const x = Math.max(w / 2, Math.min(b.width - w / 2, f.left + f.width / 2 - b.left));
+    tip.style.left = x.toFixed(1) + "px";
+    tip.style.top = (f.top - b.top + 4).toFixed(1) + "px";
   }
 
   /* The silhouette: the configured image, else the MDI icon, else the built-in one. */
@@ -1111,64 +1578,27 @@ class BodyFigureCard extends HTMLElement {
 
   _setFigure(fig) {
     this._fig = fig;
-    this._fit = bfcFit(fig.box);
-    this._anchors = {};
-    this._probe = null;
     this._sig = null;
   }
 
-  /* An off-screen path of the silhouette, to measure it and to find points on it. */
-  _probePath(path, rule, transform) {
+  /* The bounding box of an SVG path, measured off-screen. */
+  _measure(path) {
     const root = this._root();
-    let svg = root.getElementById ? root.getElementById("probe") : null;
-    if (!svg) {
-      svg = document.createElementNS(BFC_SVGNS, "svg");
-      svg.id = "probe";
-      svg.setAttribute("aria-hidden", "true");
-      svg.style.cssText = "position:absolute;width:0;height:0;overflow:hidden;visibility:hidden;";
-      root.appendChild(svg);
-    }
-    svg.innerHTML = "";
+    const svg = document.createElementNS(BFC_SVGNS, "svg");
+    svg.setAttribute("aria-hidden", "true");
+    svg.style.cssText = "position:absolute;width:0;height:0;overflow:hidden;visibility:hidden;";
     const p = document.createElementNS(BFC_SVGNS, "path");
     p.setAttribute("d", path);
-    p.setAttribute("fill-rule", rule || "nonzero");
-    if (transform) p.setAttribute("transform", transform);
     svg.appendChild(p);
-    return p;
-  }
-
-  _measure(path) {
+    root.appendChild(svg);
     try {
-      const b = this._probePath(path).getBBox();
+      const b = p.getBBox();
       return b && b.width > 0 && b.height > 0 ? [b.x, b.y, b.width, b.height] : null;
     } catch (e) {
       return null;
+    } finally {
+      svg.remove();
     }
-  }
-
-  /* Leftmost and rightmost x of the silhouette at height y (or just above or
-   below it), or null when unknown. */
-  _span(y) {
-    const key = Math.round(y);
-    if (key in this._anchors) return this._anchors[key];
-    let out = null;
-    try {
-      if (!this._probe) this._probe = this._probePath(this._fig.path, this._fig.rule);
-      const f = this._fit, p = this._probe;
-      if (typeof p.isPointInFill === "function" && typeof DOMPoint === "function") {
-        const inside = (px, py) => p.isPointInFill(new DOMPoint((px - f.tx) / f.s, (py - f.ty) / f.s));
-        for (const dy of [0, -3, 3, -6, 6]) {
-          let left = null, right = null;
-          for (let x = 88; x <= 212 && left === null; x += 2) if (inside(x, y + dy)) left = x;
-          for (let x = 212; x >= 88 && right === null; x -= 2) if (inside(x, y + dy)) right = x;
-          if (left !== null) { out = [left, right]; break; }
-        }
-      }
-    } catch (e) {
-      out = null;
-    }
-    this._anchors[key] = out;
-    return out;
   }
 
   /* Weight some days ago, from the hourly long-term statistics; once an hour
@@ -1195,54 +1625,139 @@ class BodyFigureCard extends HTMLElement {
     this._update(this._c);
   }
 
+  /* kcal of the last days, from the daily long-term statistics; once an hour
+   (the recorder compiles the statistics every hour). */
+  async _fetchEnergy(c) {
+    const hass = this._hass;
+    if (!c.show_energy || !c.energy_entity || !bfcState(hass, c.energy_entity) || typeof hass.callWS !== "function") return;
+    const zone = bfcServerZone(hass), now = Date.now(), unit = bfcUnit(hass, c.energy_entity);
+    const key = [c.energy_entity, c.energy_days, zone, unit, Math.floor(now / BFC_HOUR)].join("|");
+    if (key === this._energyKey) return;
+    this._energyKey = key;
+    const req = bfcEnergyRequest(c.energy_entity, c.energy_days, now, zone);
+    let days = null;
+    try {
+      const res = await hass.callWS(req.msg);
+      days = bfcEnergyDays(res && res[c.energy_entity], req.slots, zone, unit);
+    } catch (e) {
+      days = null;
+    }
+    if (this._energyKey !== key) return;
+    this._energy = { days };
+    this._sig = null;
+    this._update(this._c);
+  }
+
   _update(c) {
     const hass = this._hass, root = this._root();
-    if (!hass || !c || !c.weight_entity || !root.getElementById("svg")) return;
+    if (!hass || !c || !c.weight_entity || !root.getElementById("svg") || !this._fig) return;
     const now = Date.now();
     const m = bfcModel(hass, c, c.change_entity ? null : this._past, now);
-    const sig = JSON.stringify([m.total, m.unit, m.parts, m.delta, m.water, m.age, m.bmi,
-      m.lastMs ? Math.floor((now - m.lastMs) / BFC_MINUTE) : -1, this._fig && this._fig.box]);
+    const when = m.lastMs ? bfcWhen(hass, m.lang, m.lastMs, now) : "";
+    const energy = c.show_energy && c.energy_entity && bfcState(hass, c.energy_entity) ? this._energy : null;
+    const sig = JSON.stringify([m.title, m.total, m.unit, m.parts, m.delta, m.water, m.age, m.bmi, m.score, m.bmr, when,
+      energy && energy.days, this._fig.box, this._fig.path.length]);
     if (sig === this._sig) return;
     this._sig = sig;
     const lang = m.lang;
     const $ = (id) => root.getElementById(id);
+    const fmt = (v, d) => bfcFormat(hass, v, d);
+    $("title").textContent = m.title;
+    $("title").title = m.title;
     const sub = $("hsub");
-    sub.hidden = !m.lastMs;
-    if (m.lastMs) sub.textContent = bfcT(lang, "last_measurement", { when: BFC_DOT + " " + bfcRelative(lang, m.lastMs, now) });
-    $("tot").innerHTML = bfcEsc(bfcFormat(hass, m.total, m.decimals)) + '<span class="u">' + bfcEsc(m.unit) + "</span>";
-    const delta = $("delta");
-    delta.hidden = m.delta === null;
-    if (m.delta !== null) {
-      let icon = "mdi:trending-neutral", col = "var(--secondary-text-color)";
-      if (m.delta > 0.05) { icon = "mdi:trending-up"; col = "var(--red-color, #f44336)"; }
-      else if (m.delta < -0.05) { icon = "mdi:trending-down"; col = "var(--green-color, #4caf50)"; }
-      $("deltaico").setAttribute("icon", icon);
-      $("deltaico").style.color = col;
-      $("deltatxt").textContent = bfcSigned(hass, m.delta, 1) + " " + m.unit + " " + BFC_DOT + " " + bfcT(lang, "change_period", { n: c.change_days });
-      $("deltatxt").style.color = col;
+    if (sub) {
+      sub.hidden = !when;
+      $("hsubt").textContent = when;
+      sub.title = when;
     }
+    const score = $("score");
+    if (score) {
+      score.hidden = !m.score;
+      if (m.score) {
+        $("ring").innerHTML = bfcRingSvg(hass, m.score.value);
+        score.setAttribute("aria-label", bfcT(lang, "body_score") + " " + fmt(Math.round(m.score.value), 0));
+      }
+    }
+    $("tot").innerHTML = bfcEsc(fmt(m.total, m.decimals)) + '<span class="u">' + bfcEsc(m.unit) + "</span>";
+    const delta = $("delta");
+    if (delta) {
+      delta.hidden = m.delta === null;
+      if (m.delta !== null) {
+        let icon = "mdi:trending-neutral", col = "var(--secondary-text-color)";
+        if (m.delta > 0.05) { icon = "mdi:trending-up"; col = "var(--red-color, #f44336)"; }
+        else if (m.delta < -0.05) { icon = "mdi:trending-down"; col = "var(--green-color, #4caf50)"; }
+        $("deltaico").setAttribute("icon", icon);
+        delta.style.color = col;
+        const value = bfcSigned(hass, m.delta, 1) + " " + m.unit;
+        const tpl = bfcT(lang, c.change_days === 1 ? "change_chip_one" : "change_chip", { n: c.change_days });
+        const at = tpl.indexOf("{value}");
+        const before = at >= 0 ? tpl.slice(0, at) : "", after = at >= 0 ? tpl.slice(at + 7) : " " + tpl;
+        $("deltav").textContent = before + value;
+        $("deltat").textContent = after;
+      }
+    }
+    const rows = m.parts.filter((p) => p.mass !== null);
+    $("comp").hidden = !rows.length;
+    $("comp").innerHTML = rows.map((p) => '<div class="crow" data-part="' + p.key + '" data-entity="' + bfcEsc(p.entity) + '" tabindex="0" role="button">' +
+      '<i style="background:' + bfcEsc(p.color) + '"></i><span class="cn" title="' + bfcEsc(p.name) + '">' + bfcEsc(p.name) + "</span>" +
+      '<span class="cv">' + bfcEsc(fmt(p.mass, m.decimals)) + "<small> " + bfcEsc(m.unit) + "</small></span>" +
+      '<span class="cp">' + bfcEsc(fmt(Math.round(p.frac * 100), 0) + "%") + "</span></div>").join("");
     const svg = $("svg");
-    svg.innerHTML = bfcFigureSvg(hass, m, this._fig, this._fit, (y) => this._span(y));
+    svg.setAttribute("viewBox", bfcFigureBox(this._fig.box).map((v) => +v.toFixed(3)).join(" "));
+    svg.innerHTML = bfcFigureSvg(hass, m, this._fig);
     svg.setAttribute("aria-label", bfcFigureLabel(hass, m));
-    if (m.water && $("xwater")) $("xwater").textContent = m.water.value === null ? "--" : bfcFormat(hass, m.water.value, 1) + "%";
-    if (m.age && $("xage")) $("xage").textContent = m.age.value === null ? "--" : bfcT(lang, "years", { n: Math.round(m.age.value) });
-    if (m.bmi && $("bmival")) {
-      $("bmival").textContent = bfcFormat(hass, m.bmi.value, 1);
-      const cat = $("bmicat");
-      if (m.bmi.zone === null) cat.textContent = "";
-      else {
-        cat.textContent = bfcT(lang, BFC_BMI_ZONES[m.bmi.zone].key);
-        cat.style.color = BFC_BMI_ZONES[m.bmi.zone].color;
+    const bmi = $("bmi");
+    if (bmi) {
+      bmi.hidden = !m.bmi;
+      if (m.bmi) {
+        const zone = BFC_BMI_ZONES[m.bmi.zone], cat = bfcT(lang, zone.key);
+        const [lo, hi] = BFC_BMI_SCALE;
+        $("bmival").textContent = fmt(m.bmi.value, 1);
+        $("bmival").style.color = zone.color;
+        $("bmicat").textContent = cat;
+        $("bmicat").title = cat;
+        $("bmicat").style.color = zone.color;
+        const marker = $("marker");
+        marker.style.left = (Math.max(0, Math.min(1, (m.bmi.value - lo) / (hi - lo))) * 100).toFixed(2) + "%";
+        marker.style.background = zone.color;
       }
-      /* ten bars from BMI 15 to 40, lit up to the value */
-      let bars = "";
-      for (let k = 0; k < 10; k++) {
-        const s0 = 15 + k * 2.5;
-        const zone = BFC_BMI_ZONES[bfcBmiZone(s0 + 1.25)];
-        const on = m.bmi.value !== null && m.bmi.value >= s0;
-        bars += '<div class="bar" style="height:' + (8 + Math.round(k * 24 / 9)) + "px;background:" + zone.color + ";opacity:" + (on ? "1" : "0.22") + '"></div>';
+    }
+    const xw = $("xw"), xa = $("xa");
+    if (xw) {
+      xw.hidden = !m.water;
+      if (m.water) $("xwater").innerHTML = bfcEsc(fmt(m.water.value, 1)) + "<small>%</small>";
+    }
+    if (xa) {
+      xa.hidden = !m.age;
+      if (m.age) $("xage").textContent = bfcT(lang, "years", { n: fmt(Math.round(m.age.value), 0) });
+    }
+    if ($("xrow")) {
+      const shown = [xw, xa].filter((x) => x && !x.hidden).length;
+      $("xrow").hidden = !shown;
+      $("xrow").classList.toggle("one", shown === 1);
+    }
+    const box = $("energy");
+    if (box) {
+      box.hidden = !energy;
+      if (energy) {
+        const days = energy.days || [];
+        const enough = days.filter((d) => d.kcal !== null).length >= 2;
+        $("enodata").hidden = enough;
+        $("enodata").textContent = bfcT(lang, "energy_no_data");
+        $("echart").hidden = !enough;
+        $("tip").hidden = true;
+        const avg = enough ? bfcEnergyAverage(days) : null;
+        $("eavg").textContent = avg === null ? "" : bfcT(lang, "energy_average", { value: fmt(avg, 0) });
+        $("eavg").title = avg === null ? "" : bfcT(lang, "energy_average_title", { value: fmt(avg, 0) });
+        if (enough) {
+          const chart = bfcEnergySvg(hass, lang, days, m.bmr, { energy: c.energy_entity, bmr: c.bmr_entity });
+          this._tips = chart.tips;
+          $("echart").innerHTML = chart.svg;
+        } else {
+          this._tips = [];
+          $("echart").innerHTML = "";
+        }
       }
-      $("bars").innerHTML = bars;
     }
   }
 }
@@ -1277,12 +1792,15 @@ function bfcEditorSchema(lang) {
     { name: "weight_entity", selector: sensor },
     { type: "grid", name: "", schema: [
       { name: "decimals", selector: { number: { min: 0, max: 3, mode: "box" } } },
-      { name: "change_days", selector: { number: { min: 1, max: 365, mode: "box" } } }
+      { name: "change_days", selector: { number: { min: 1, max: 365, mode: "box" } } },
+      { name: "energy_days", selector: { number: { min: 3, max: 14, mode: "box" } } }
     ] },
     { type: "grid", name: "", schema: [
       { name: "show_change", selector: { boolean: {} } },
       { name: "show_details", selector: { boolean: {} } },
-      { name: "show_bmi", selector: { boolean: {} } }
+      { name: "show_bmi", selector: { boolean: {} } },
+      { name: "show_body_score", selector: { boolean: {} } },
+      { name: "show_energy", selector: { boolean: {} } }
     ] },
     { name: "figure", type: "expandable", flatten: true, title: bfcT(lang, "ed_figure"), schema: [
       { name: "figure_image", selector: { text: {} } },
@@ -1299,7 +1817,10 @@ function bfcEditorSchema(lang) {
       { name: "bmi_entity", selector: sensor },
       { name: "water_entity", selector: sensor },
       { name: "metabolic_age_entity", selector: sensor },
-      { name: "last_entity", selector: sensor }
+      { name: "body_score_entity", selector: sensor },
+      { name: "last_entity", selector: sensor },
+      { name: "energy_entity", selector: sensor },
+      { name: "bmr_entity", selector: sensor }
     ] }
   ];
 }
@@ -1325,7 +1846,7 @@ function bfcCleanConfig(config, hass) {
   if (hass) {
     if (out.weight_entity && out.weight_entity === bfcDiscover(hass, null).weight) delete out.weight_entity;
     const found = bfcDiscover(hass, out.weight_entity || null);
-    for (const k of BFC_COMPANIONS) if (out[k + "_entity"] && out[k + "_entity"] === found[k]) delete out[k + "_entity"];
+    for (const k of BFC_FOUND) if (out[k + "_entity"] && out[k + "_entity"] === found[k]) delete out[k + "_entity"];
   }
   delete out.type;
   return Object.assign({ type: "custom:" + BFC_TAG }, out);
@@ -1359,11 +1880,12 @@ class BodyFigureCardEditor extends HTMLElement {
     const shown = bfcResolve(this._config, this._hass);
     const data = {
       title: this._config.title, icon: this._config.icon, decimals: shown.decimals, change_days: shown.change_days,
-      show_change: shown.show_change, show_details: shown.show_details, show_bmi: shown.show_bmi,
+      energy_days: shown.energy_days, show_change: shown.show_change, show_details: shown.show_details, show_bmi: shown.show_bmi,
+      show_body_score: shown.show_body_score, show_energy: shown.show_energy,
       figure_image: this._config.figure_image, figure_icon: this._config.figure_icon,
       change_entity: this._config.change_entity
     };
-    for (const k of ["weight"].concat(BFC_COMPANIONS)) data[k + "_entity"] = shown[k + "_entity"] || undefined;
+    for (const k of ["weight"].concat(BFC_FOUND)) data[k + "_entity"] = shown[k + "_entity"] || undefined;
     for (const p of BFC_PARTS.map((x) => x.key).concat(["other"])) {
       data[p + "_name"] = this._config[p + "_name"];
       data[p + "_color"] = this._config[p + "_color"];
@@ -1406,7 +1928,7 @@ if (customElements.get(BFC_TAG)) {
   window.customCards.push({
     type: BFC_TAG,
     name: "Body Figure Card",
-    description: "Body composition inside a silhouette: weight, muscle, fat and bone, weight change, water, metabolic age and BMI.",
+    description: BFC_I18N.en.card_description,
     preview: true,
     documentationURL: BFC_REPO_URL
   });

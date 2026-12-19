@@ -1,8 +1,8 @@
 # Every option, with example values. All of them are optional: leave out the
 # sensors to use the ones found automatically.
 type: custom:body-figure-card
-title: Body composition
-icon: mdi:human
+# title: Alex          # empty = the name of the Bodymiscale person, else "Body composition"
+icon: mdi:human-handsup
 decimals: 1
 
 # Weight and its change
@@ -24,13 +24,21 @@ bone_color: "#90a4ae"
 other_name: Other
 other_color: "#607d8b"
 
-# Details below the figure
+# BMI, water, metabolic age, body score, time of the last measurement
+show_bmi: true
+bmi_entity: sensor.alex_bmi
 show_details: true
 water_entity: sensor.alex_water
 metabolic_age_entity: sensor.alex_metabolic_age
-show_bmi: true
-bmi_entity: sensor.alex_bmi
+show_body_score: true
+body_score_entity: sensor.alex_body_score
 last_entity: sensor.alex_last_measurement_time
+
+# Energy burned: total calories (cumulative, any device) and basal metabolism
+show_energy: true
+energy_days: 7
+energy_entity: sensor.phone_total_calories_burned
+bmr_entity: sensor.alex_basal_metabolism
 
 # Silhouette: an image traced in the browser, or an MDI icon
 # figure_image: /local/my-silhouette.png
