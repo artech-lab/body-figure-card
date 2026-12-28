@@ -1,6 +1,6 @@
 # Body Figure Card
 
-[![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://hacs.xyz/docs/faq/custom_repositories/)
+[![HACS Default](https://img.shields.io/badge/HACS-Default-41BDF5.svg)](https://github.com/hacs/default)
 [![GitHub release](https://img.shields.io/github/v/release/artech-lab/body-figure-card)](https://github.com/artech-lab/body-figure-card/releases)
 [![Validate](https://github.com/artech-lab/body-figure-card/actions/workflows/validate.yml/badge.svg)](https://github.com/artech-lab/body-figure-card/actions/workflows/validate.yml)
 [![Licenza: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
@@ -68,8 +68,9 @@ helper, nessun riavvio.
 
 [![Apri Home Assistant e questo repository in HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=artech-lab&repository=body-figure-card&category=plugin)
 
-1. In HACS (*Marketplace* da Home Assistant 2026.11) cerca **Body Figure Card**. Se non compare, aggiungi
-   `https://github.com/artech-lab/body-figure-card` come repository personalizzato di tipo **Dashboard**.
+1. Premi il pulsante qui sopra, oppure apri HACS (*Marketplace* da Home Assistant 2026.11) e cerca
+   **Body Figure Card** (non serve aggiungere un repository personalizzato: la card è nello store
+   predefinito di HACS).
 2. Scaricala. HACS aggiunge da solo la risorsa della plancia.
 3. Ricarica la pagina del browser.
 

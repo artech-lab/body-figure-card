@@ -1,6 +1,6 @@
 # Body Figure Card
 
-[![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://hacs.xyz/docs/faq/custom_repositories/)
+[![HACS Default](https://img.shields.io/badge/HACS-Default-41BDF5.svg)](https://github.com/hacs/default)
 [![GitHub release](https://img.shields.io/github/v/release/artech-lab/body-figure-card)](https://github.com/artech-lab/body-figure-card/releases)
 [![Validate](https://github.com/artech-lab/body-figure-card/actions/workflows/validate.yml/badge.svg)](https://github.com/artech-lab/body-figure-card/actions/workflows/validate.yml)
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
@@ -65,8 +65,8 @@ calories burned counted by your phone (Health Connect). No YAML, no helpers, no 
 
 [![Open your Home Assistant instance and open this repository in HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=artech-lab&repository=body-figure-card&category=plugin)
 
-1. In HACS (*Marketplace* from Home Assistant 2026.11) search for **Body Figure Card**. If it is not listed,
-   add `https://github.com/artech-lab/body-figure-card` as a custom repository with type **Dashboard**.
+1. Click the button above, or open HACS (*Marketplace* from Home Assistant 2026.11) and search for
+   **Body Figure Card** (no custom repository needed: the card is in the HACS default store).
 2. Download it. HACS adds the dashboard resource by itself.
 3. Reload the browser page.
 
