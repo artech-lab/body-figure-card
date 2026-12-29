@@ -97,7 +97,8 @@ della linea del basale (il metabolismo basale). Da tastiera si raggiungono con T
 Spazio. Passando sopra una fiamma, o selezionandola, compaiono il giorno, le sue kcal e quelle dell'attività.
 
 La card nasconde ciò che non può mostrare: un sensore mancante, `unknown` o `unavailable` nasconde la sua riga o
-il suo riquadro. Sotto circa 360 pixel di larghezza la sagoma si sposta sopra i valori.
+il suo riquadro. In una card stretta la sagoma e il peso si riducono un po'; sotto circa 310 pixel
+di larghezza la sagoma si sposta sopra i valori.
 
 ### Come vengono trovati i sensori
 

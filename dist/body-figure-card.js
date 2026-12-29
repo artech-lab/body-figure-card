@@ -32,7 +32,7 @@
  * \u escapes; tests/check-encoding.mjs rejects them as real characters.
  */
 
-const BFC_VERSION = "2.0.0";
+const BFC_VERSION = "2.0.1";
 const BFC_TAG = "body-figure-card";
 const BFC_EDITOR_TAG = BFC_TAG + "-editor";
 const BFC_REPO_URL = "https://github.com/artech-lab/body-figure-card";
@@ -1372,6 +1372,12 @@ ha-card{display:block;padding:12px 16px 14px;container-type:inline-size;position
 .empty .h{font-size:12px;color:var(--secondary-text-color)}
 [hidden]{display:none !important}
 @container (max-width: 360px){
+.hero{gap:10px}
+.fig{flex-basis:32%}
+.weight{font-size:36px;line-height:42px}
+.crow{gap:6px}
+}
+@container (max-width: 279px){
 .hero{flex-direction:column;align-items:stretch;gap:8px}
 .fig{flex:none;width:46%;max-width:150px;margin:0 auto}
 }

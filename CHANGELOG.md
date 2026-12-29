@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.0.1] - 2026-12-29
+
+### Changed
+
+- The silhouette stays beside the values in narrow cards, such as a section on a phone: it moves above them only
+  below about 310 px of card width (it was about 390 px). Between the two, the silhouette, the weight and the
+  spacing are a little smaller.
+
 ## [2.0.0] - 2026-12-19
 
 A new layout in the style of the Home Assistant cards. Existing configurations keep working.
@@ -83,7 +91,8 @@ First public release.
   names are still read and the editor renames them. `unit` and `seg*_is_percent` are no longer needed: units
   come from the sensors.
 
-[Unreleased]: https://github.com/artech-lab/body-figure-card/compare/v2.0.0...HEAD
+[Unreleased]: https://github.com/artech-lab/body-figure-card/compare/v2.0.1...HEAD
+[2.0.1]: https://github.com/artech-lab/body-figure-card/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/artech-lab/body-figure-card/compare/v1.0.1...v2.0.0
 [1.0.1]: https://github.com/artech-lab/body-figure-card/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/artech-lab/body-figure-card/releases/tag/v1.0.0

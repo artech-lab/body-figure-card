@@ -416,7 +416,7 @@ await step("long translations shorten the labels, never the values; the full tex
   });
   await waitDelta();
   await waitEnergy();
-  for (const width of [420, 340]) {
+  for (const width of [420, 340, 316, 300]) {
     await setWidth(width);
     await page.waitForTimeout(50);
     const r = await sr((root) => {
@@ -437,10 +437,31 @@ await step("long translations shorten the labels, never the values; the full tex
     assert.ok(r.shortened >= 2, width + ": labels shortened " + r.shortened);
     assert.deepEqual(r.titles, [], width + ": full text in the tooltip");
     assert.equal(r.overflow, false, width + ": nothing goes out of the card");
-    assert.equal(r.column, width === 340 ? "column" : "row", width + ": layout");
+    assert.equal(r.column, width === 300 ? "column" : "row", width + ": layout");
   }
   await setWidth(420);
   await page.evaluate(() => { delete BFC_I18N.xx; });
+});
+
+await step("narrow cards: the silhouette stays beside the values, the names of the parts are whole", async () => {
+  for (const lang of ["en", "it"]) {
+    await page.evaluate((l) => window.mount({}, window.makeHass(l)), lang);
+    await waitDelta();
+    for (const width of [394, 360, 340, 316]) {
+      await setWidth(width);
+      await page.waitForTimeout(50);
+      const r = await sr((root) => {
+        const fig = root.querySelector(".fig").getBoundingClientRect();
+        const right = root.querySelector(".heroR").getBoundingClientRect();
+        return {
+          beside: fig.right <= right.left && fig.top < right.bottom && right.top < fig.bottom,
+          cut: Array.from(root.querySelectorAll(".cn, .weight")).filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent)
+        };
+      });
+      assert.deepEqual(r, { beside: true, cut: [] }, lang + " " + width);
+    }
+  }
+  await setWidth(420);
 });
 
 await step("the size in the sections view covers the card", async () => {

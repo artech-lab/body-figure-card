@@ -93,7 +93,8 @@ the basal line (the basal metabolism). With the keyboard they are reachable with
 Space. Hovering or focusing a flame shows the day, its kcal and the kcal of the activity.
 
 The card hides what it cannot show: a sensor that is missing, `unknown` or `unavailable` hides its row or tile.
-Below about 360 pixels of width the silhouette moves above the values.
+In a narrow card the silhouette and the weight get a little smaller; below about 310 pixels of width the silhouette
+moves above the values.
 
 ### How the sensors are found
 
